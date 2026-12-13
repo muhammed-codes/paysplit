@@ -19,26 +19,26 @@ function Reset() {
 
   if (done)
     return (
-      <AuthModal title="Password changed" sub="Sign in with your new password." actions={<PrimaryButton type="button" onClick={() => router.replace('/auth/sign-in')}>Sign in</PrimaryButton>} />
+      <AuthModal title="Password updated" sub="Your new password is active. You can sign in now." actions={<PrimaryButton type="button" onClick={() => router.replace('/auth/sign-in')}>Go to sign in</PrimaryButton>} />
     );
 
   return (
     <AuthModal
-      title="Reset password"
-      sub={known ? `Enter the code we sent to ${known} and your new password` : 'Enter your email, the code we sent you and a new password'}
+      title="Choose a new password"
+      sub={known ? `Enter the 6-digit code sent to ${known} along with your new password` : 'Enter your email, reset code, and new password'}
       error={f.error}
       onSubmit={async (e) => {
         e.preventDefault();
         const ok = await f.submit(v, (d) => api('/auth/reset-password', { method: 'POST', body: d }));
         if (ok !== undefined) setDone(true);
       }}
-      actions={<PrimaryButton busy={f.busy}>Reset password</PrimaryButton>}
+      actions={<PrimaryButton busy={f.busy}>Update password</PrimaryButton>}
     >
       <div className="flex w-full flex-col items-start gap-[16px]">
-        {!known && <AuthField label="Email" type="email" inputMode="email" placeholder="Enter your email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} error={f.fieldErrors.email} />}
+        {!known && <AuthField label="Email Address" type="email" inputMode="email" placeholder="you@company.com" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} error={f.fieldErrors.email} />}
         <CodeInput value={v.code} onChange={(code) => (setV({ ...v, code }), f.clearField('code'))} error={f.fieldErrors.code} />
-        <AuthField label="New password" password placeholder="******" autoComplete="new-password" maxLength={128} value={v.password} onChange={(e) => (setV({ ...v, password: e.target.value }), f.clearField('password'))} error={f.fieldErrors.password} />
-        <AuthField label="Confirm password" password placeholder="******" autoComplete="new-password" maxLength={128} value={v.confirmPassword} onChange={(e) => (setV({ ...v, confirmPassword: e.target.value }), f.clearField('confirmPassword'))} error={f.fieldErrors.confirmPassword} />
+        <AuthField label="New password" password placeholder="Enter new password" autoComplete="new-password" maxLength={128} value={v.password} onChange={(e) => (setV({ ...v, password: e.target.value }), f.clearField('password'))} error={f.fieldErrors.password} />
+        <AuthField label="Confirm password" password placeholder="Re-enter password" autoComplete="new-password" maxLength={128} value={v.confirmPassword} onChange={(e) => (setV({ ...v, confirmPassword: e.target.value }), f.clearField('confirmPassword'))} error={f.fieldErrors.confirmPassword} />
       </div>
     </AuthModal>
   );

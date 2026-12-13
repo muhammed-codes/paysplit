@@ -16,8 +16,8 @@ export default function Page() {
 
   return (
     <AuthModal
-      title="Create an account"
-      sub="Enter your email to create account"
+      title="Open your PaySplit account"
+      sub="Tell us who you are to receive a verification code"
       error={f.error}
       onSubmit={async (e) => {
         e.preventDefault();
@@ -26,17 +26,17 @@ export default function Page() {
       }}
       actions={
         <>
-          <PrimaryButton busy={f.busy}>Confirm</PrimaryButton>
-          <SwitchLine text="Already have an account? " link="Sign in" href="/auth/sign-in" />
+          <PrimaryButton busy={f.busy}>Continue</PrimaryButton>
+          <SwitchLine text="Already registered? " link="Log in" href="/auth/sign-in" />
         </>
       }
     >
       <div className="flex w-full flex-col items-start gap-[16px]">
         <div className="grid w-full grid-cols-1 items-start gap-[16px] sm:grid-cols-2 [&>*]:min-w-0">
-          <AuthField label="First Name" placeholder="Enter first name" autoComplete="given-name" maxLength={120} value={v.firstName} onChange={set('firstName')} error={f.fieldErrors.firstName} />
-          <AuthField label="Last Name" placeholder="Enter last name" autoComplete="family-name" maxLength={120} value={v.lastName} onChange={set('lastName')} error={f.fieldErrors.lastName} />
+          <AuthField label="First Name" placeholder="e.g. Chinedu" autoComplete="given-name" maxLength={120} value={v.firstName} onChange={set('firstName')} error={f.fieldErrors.firstName} />
+          <AuthField label="Last Name" placeholder="e.g. Okafor" autoComplete="family-name" maxLength={120} value={v.lastName} onChange={set('lastName')} error={f.fieldErrors.lastName} />
         </div>
-        <AuthField label="Email" type="email" inputMode="email" placeholder="Enter your email" autoComplete="email" maxLength={254} value={v.email} onChange={set('email')} error={f.fieldErrors.email} />
+        <AuthField label="Email Address" type="email" inputMode="email" placeholder="you@company.com" autoComplete="email" maxLength={254} value={v.email} onChange={set('email')} error={f.fieldErrors.email} />
       </div>
     </AuthModal>
   );

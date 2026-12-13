@@ -17,19 +17,19 @@ export default function Page() {
   const [v, setV] = useState({ password: '', confirmPassword: '' });
   return (
     <AuthModal
-      title="Create your password"
-      sub="Use at least 8 characters, with a letter and a number"
+      title="Set your account password"
+      sub="Minimum 8 characters, including at least one letter and one number"
       error={f.error}
       onSubmit={async (e) => {
         e.preventDefault();
         const ok = await f.submit(v, (d) => api('/auth/set-password', { method: 'POST', body: d }));
         if (ok !== undefined) router.replace('/auth/welcome');
       }}
-      actions={<PrimaryButton busy={f.busy}>Confirm</PrimaryButton>}
+      actions={<PrimaryButton busy={f.busy}>Save password</PrimaryButton>}
     >
       <div className="flex w-full flex-col items-start gap-[16px]">
-        <AuthField label="Password" password placeholder="******" autoComplete="new-password" maxLength={128} value={v.password} onChange={(e) => (setV({ ...v, password: e.target.value }), f.clearField('password'))} error={f.fieldErrors.password} />
-        <AuthField label="Confirm password" password placeholder="******" autoComplete="new-password" maxLength={128} value={v.confirmPassword} onChange={(e) => (setV({ ...v, confirmPassword: e.target.value }), f.clearField('confirmPassword'))} error={f.fieldErrors.confirmPassword} />
+        <AuthField label="Password" password placeholder="Enter new password" autoComplete="new-password" maxLength={128} value={v.password} onChange={(e) => (setV({ ...v, password: e.target.value }), f.clearField('password'))} error={f.fieldErrors.password} />
+        <AuthField label="Confirm password" password placeholder="Re-enter password" autoComplete="new-password" maxLength={128} value={v.confirmPassword} onChange={(e) => (setV({ ...v, confirmPassword: e.target.value }), f.clearField('confirmPassword'))} error={f.fieldErrors.confirmPassword} />
       </div>
     </AuthModal>
   );

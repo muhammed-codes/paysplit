@@ -18,8 +18,8 @@ function Forgot() {
   const [email, setEmail] = useState(params.get('email') ?? '');
   return (
     <AuthModal
-      title="Forgot password"
-      sub="Enter your email and we will send you a code to reset your password"
+      title="Recover your password"
+      sub="Provide your account email to receive a 6-digit password reset code"
       error={f.error}
       onSubmit={async (e) => {
         e.preventDefault();
@@ -28,12 +28,12 @@ function Forgot() {
       }}
       actions={
         <>
-          <PrimaryButton busy={f.busy}>Send code</PrimaryButton>
-          <SwitchLine text="Remember your password?" link="Sign in" href="/auth/sign-in" />
+          <PrimaryButton busy={f.busy}>Send reset code</PrimaryButton>
+          <SwitchLine text="Remembered it?" link="Back to sign in" href="/auth/sign-in" />
         </>
       }
     >
-      <AuthField label="Email" type="email" inputMode="email" placeholder="Enter your email" autoComplete="email" maxLength={254} value={email} onChange={(e) => (setEmail(e.target.value), f.clearField('email'))} error={f.fieldErrors.email} />
+      <AuthField label="Email Address" type="email" inputMode="email" placeholder="you@company.com" autoComplete="email" maxLength={254} value={email} onChange={(e) => (setEmail(e.target.value), f.clearField('email'))} error={f.fieldErrors.email} />
     </AuthModal>
   );
 }

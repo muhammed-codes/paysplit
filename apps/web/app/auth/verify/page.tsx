@@ -20,8 +20,8 @@ function Verify() {
 
   return (
     <AuthModal
-      title="Please check your email"
-      sub={known ? `We've sent a code to ${known}` : 'Enter your email and the code we sent you'}
+      title="Verify your inbox"
+      sub={known ? `Enter the 6-digit code sent to ${known}` : 'Enter your email address and the 6-digit verification code'}
       error={f.error}
       onSubmit={async (e) => {
         e.preventDefault();
@@ -30,13 +30,13 @@ function Verify() {
       }}
     >
       <div className="flex w-full flex-col items-start gap-[16px] pb-[24px]">
-        {!known && <AuthField label="Email" type="email" inputMode="email" placeholder="Enter your email" value={email} onChange={(e) => setEmail(e.target.value)} error={f.fieldErrors.email} />}
+        {!known && <AuthField label="Email Address" type="email" inputMode="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} error={f.fieldErrors.email} />}
         <div className="flex w-full flex-col items-center gap-[12px]">
           <CodeInput value={code} onChange={(c) => (setCode(c), f.clearField('code'))} error={f.fieldErrors.code} />
           <p className="w-full text-center text-[14px] leading-[20px] text-[#475467]" aria-live="polite">
             {resend.note ?? (
               <>
-                Didn’t get a code?{' '}
+                No code yet?{' '}
                 <button
                   type="button"
                   disabled={resend.busy || !email}
@@ -45,20 +45,20 @@ function Verify() {
                     setResend({ busy: true, note: null });
                     try {
                       await api('/auth/resend-code', { method: 'POST', body: { email } });
-                      setResend({ busy: false, note: 'If that email is waiting for a code, a new one is on its way.' });
+                      setResend({ busy: false, note: 'If this email is pending verification, a fresh code has been dispatched.' });
                     } catch (err) {
                       setResend({ busy: false, note: errorMessage(err) });
                     }
                   }}
                 >
-                  {resend.busy ? 'Sending…' : 'Click to resend'}
+                  {resend.busy ? 'Sending…' : 'Send a new code'}
                 </button>
                 .
               </>
             )}
           </p>
         </div>
-        <PrimaryButton busy={f.busy}>Verify email</PrimaryButton>
+        <PrimaryButton busy={f.busy}>Verify & continue</PrimaryButton>
       </div>
     </AuthModal>
   );

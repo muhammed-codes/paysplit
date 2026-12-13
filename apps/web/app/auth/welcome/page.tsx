@@ -29,8 +29,8 @@ export default function Page() {
   return (
     <AuthModal
       width={803}
-      title={`Welcome to PaySplit${me ? `, ${me.firstName}` : ''}`}
-      sub={<span className="mx-auto block max-w-[511px]">Your account and security credentials are confirmed. Let&apos;s personalise your profile and set up your salary partitions in under 3 minutes.</span>}
+      title={`You're all set${me ? `, ${me.firstName}` : ''}`}
+      sub={<span className="mx-auto block max-w-[511px]">Your email and password are secured. Next, verify your identity and configure your first salary split in just a couple of minutes.</span>}
       header={
         <div className="flex h-[269px] w-full flex-col items-center p-[24px]">
           <div className="relative w-full flex-1 overflow-hidden">
@@ -40,16 +40,16 @@ export default function Page() {
       }
     >
       <div className="flex w-full items-start gap-[16px]">
-        <Step n={1} title="Profile & Identity Verification" note="Biometric liveness" />
-        <Step n={2} title="Setup Checklist" note="Income, vaults & rules" />
+        <Step n={1} title="Identity & Liveness Check" note="BVN/NIN + quick selfie" />
+        <Step n={2} title="Salary & Rule Setup" note="Payday, wallets & rules" />
       </div>
       <div className="flex w-full flex-col pt-[20px]">
         {/* eslint-disable-next-line @next/next/no-img-element -- divider asset from the board */}
         <img src="/figma/divider-wide.svg" alt="" className="-mx-[24px] block h-[25px] w-[calc(100%+48px)] max-w-none" />
         <div className="flex w-full items-start gap-[12px] pb-[24px]">
-          <SecondaryButton onClick={() => router.push('/dashboard')}>Go to Dashboard</SecondaryButton>
+          <SecondaryButton onClick={() => router.push('/dashboard')}>Explore Dashboard</SecondaryButton>
           <PrimaryButton type="button" onClick={() => router.push('/onboarding')}>
-            Continue to KYC
+            Start Verification
           </PrimaryButton>
         </div>
       </div>
