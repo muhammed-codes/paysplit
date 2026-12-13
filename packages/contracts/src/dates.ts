@@ -1,23 +1,41 @@
 export const APP_TIME_ZONE = 'Africa/Lagos';
 
-export function formatDate(iso: string | Date, withTime = false): string {
-  const d = typeof iso === 'string' ? new Date(iso) : iso;
-  return new Intl.DateTimeFormat('en-GB', {
+/** Formats an ISO timestamp or Date in the Nigeria (Africa/Lagos) timezone. */
+export function formatDate(input: string | Date, includeTime = false): string {
+  const parsedDate = typeof input === 'string' ? new Date(input) : input;
+  const formatOptions: Intl.DateTimeFormatOptions = {
     timeZone: APP_TIME_ZONE,
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    ...(withTime ? { hour: 'numeric', minute: '2-digit', hour12: true } : {}),
-  }).format(d);
+  };
+
+  if (includeTime) {
+    formatOptions.hour = 'numeric';
+    formatOptions.minute = '2-digit';
+    formatOptions.hour12 = true;
+  }
+
+  return new Intl.DateTimeFormat('en-GB', formatOptions).format(parsedDate);
 }
 
-/** Next expected salary date for a day-of-month (clamped to month end). Estimate only, never triggers a split. */
-export function nextSalaryDate(day: number, from: Date = new Date()): Date {
-  const make = (y: number, m: number) => {
-    const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
-    return new Date(Date.UTC(y, m, Math.min(day, last)));
-  };
-  const today = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
-  const thisMonth = make(today.getUTCFullYear(), today.getUTCMonth());
-  return thisMonth >= today ? thisMonth : make(today.getUTCFullYear(), today.getUTCMonth() + 1);
+function buildClampedUtcDate(year: number, monthIndex: number, targetDay: number): Date {
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, monthIndex, Math.min(targetDay, daysInMonth)));
+}
+
+/**
+ * Computes the next expected salary date for a given day of month (1–31),
+ * clamping to the last day of shorter months. Used for display/reminders only.
+ */
+export function nextSalaryDate(salaryDay: number, referenceDate: Date = new Date()): Date {
+  const todayUtc = new Date(
+    Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth(), referenceDate.getUTCDate()),
+  );
+  const currentMonthCandidate = buildClampedUtcDate(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), salaryDay);
+
+  if (currentMonthCandidate >= todayUtc) {
+    return currentMonthCandidate;
+  }
+  return buildClampedUtcDate(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth() + 1, salaryDay);
 }

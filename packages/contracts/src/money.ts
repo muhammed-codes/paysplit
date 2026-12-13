@@ -1,33 +1,65 @@
-/** Money is always an integer number of kobo. These helpers are the only place it is formatted or parsed. */
-export function formatNaira(kobo: number, opts: { sign?: boolean } = {}): string {
-  const negative = kobo < 0;
-  const abs = Math.abs(kobo);
-  const naira = Math.floor(abs / 100);
-  const rest = abs % 100;
-  const body = naira.toLocaleString('en-NG') + (rest ? '.' + String(rest).padStart(2, '0') : '');
-  const sign = negative ? '-' : opts.sign && kobo > 0 ? '+' : '';
-  return `${sign}₦${body}`;
+const KOBO_PER_NAIRA = 100;
+const BASIS_POINTS_SCALE = 10_000;
+
+/**
+ * Formats an integer amount in kobo as Nigerian Naira (e.g., ₦1,250.50).
+ * All monetary arithmetic in PaySplit uses integer minor units.
+ */
+export function formatNaira(amountInKobo: number, options: { sign?: boolean } = {}): string {
+  const isNegative = amountInKobo < 0;
+  const absoluteKobo = Math.abs(amountInKobo);
+  const wholeNaira = Math.floor(absoluteKobo / KOBO_PER_NAIRA);
+  const remainderKobo = absoluteKobo % KOBO_PER_NAIRA;
+
+  const formattedWhole = wholeNaira.toLocaleString('en-NG');
+  const decimalSuffix = remainderKobo > 0 ? `.${String(remainderKobo).padStart(2, '0')}` : '';
+
+  let prefix = '';
+  if (isNegative) {
+    prefix = '-';
+  } else if (options.sign && amountInKobo > 0) {
+    prefix = '+';
+  }
+
+  return `${prefix}₦${formattedWhole}${decimalSuffix}`;
 }
 
-/** Parses "1,250.50" or "1250" naira into kobo. Returns null for anything that is not a valid amount. */
-export function parseNairaToKobo(input: string): number | null {
-  const clean = input.replace(/[₦,\s]/g, '');
-  if (!/^\d+(\.\d{1,2})?$/.test(clean)) return null;
-  const [whole, frac = ''] = clean.split('.');
-  const kobo = Number(whole) * 100 + Number(frac.padEnd(2, '0'));
-  return Number.isSafeInteger(kobo) ? kobo : null;
+/**
+ * Parses a user-entered Naira string (e.g., "1,250.50" or "₦1250") into integer kobo.
+ * Returns null if the input is malformed or exceeds safe integer bounds.
+ */
+export function parseNairaToKobo(rawAmount: string): number | null {
+  const sanitized = rawAmount.replace(/[₦,\s]/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(sanitized)) {
+    return null;
+  }
+
+  const [wholePart, fractionalPart = ''] = sanitized.split('.');
+  const paddedFraction = fractionalPart.padEnd(2, '0');
+  const totalKobo = Number(wholePart) * KOBO_PER_NAIRA + Number(paddedFraction);
+
+  return Number.isSafeInteger(totalKobo) ? totalKobo : null;
 }
 
-/** Percentage stored as basis points (1% = 100). Always rounds down so we never allocate more than the salary. */
+/**
+ * Computes a percentage of `baseKobo` where `basisPoints` is scaled by 100 (1% = 100 bps).
+ * Always floors the result so total allocations never exceed available funds.
+ */
 export function percentOf(baseKobo: number, basisPoints: number): number {
-  return Math.floor((baseKobo * basisPoints) / 10_000);
+  return Math.floor((baseKobo * basisPoints) / BASIS_POINTS_SCALE);
 }
 
+/** Formats basis points as a human-readable percentage string (e.g., 1250 -> "12.50%"). */
 export function formatPercent(basisPoints: number): string {
-  const v = basisPoints / 100;
-  return `${Number.isInteger(v) ? v : v.toFixed(2)}%`;
+  const percentage = basisPoints / KOBO_PER_NAIRA;
+  const formatted = Number.isInteger(percentage) ? String(percentage) : percentage.toFixed(2);
+  return `${formatted}%`;
 }
 
+/** Masks an account number, preserving only the trailing 4 digits. */
 export function maskAccount(accountNumber: string): string {
-  return accountNumber.length <= 4 ? accountNumber : '•••••' + accountNumber.slice(-4);
+  if (accountNumber.length <= 4) {
+    return accountNumber;
+  }
+  return `•••••${accountNumber.slice(-4)}`;
 }
