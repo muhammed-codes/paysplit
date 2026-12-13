@@ -13,13 +13,15 @@ export interface AuditEntry {
   ip?: string | null;
 }
 
-/** Append-only audit trail (the table rejects UPDATE/DELETE). Never put secrets or full IDs in meta. */
+/** Append-only audit log writer; callers may pass an active transaction manager. */
 @Injectable()
 export class AuditService {
-  constructor(private readonly tx: TxService) {}
-  async log(entry: AuditEntry, m?: EntityManager) {
-    const repo = (m ?? this.tx.manager).getRepository(AuditLog);
-    await repo.save(repo.create({
+  constructor(private readonly txService: TxService) {}
+
+  async log(entry: AuditEntry, entityManager?: EntityManager): Promise<void> {
+    const manager = entityManager ?? this.txService.manager;
+    const repository = manager.getRepository(AuditLog);
+    const record = repository.create({
       actorId: entry.actorId,
       userId: entry.userId,
       action: entry.action,
@@ -27,6 +29,7 @@ export class AuditService {
       entityId: entry.entityId ?? null,
       meta: entry.meta ?? null,
       ip: entry.ip ?? null,
-    }));
+    });
+    await repository.save(record);
   }
 }

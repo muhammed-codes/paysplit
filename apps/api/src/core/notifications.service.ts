@@ -6,11 +6,10 @@ import { ENV, Env } from '../config/env';
 import { Notification, User } from '../entities';
 import { MAIL_PROVIDER, MailProvider } from '../providers/ports';
 import { JOB, JobsService } from './jobs.service';
-import { renderEmail } from './mail-templates';
+import { EmailTemplateInput, renderEmail } from './mail-templates';
 import { AfterCommit, TxService } from './tx.service';
 
-/** Kinds that always email, whatever the person's preference (security and account access). */
-const ALWAYS_EMAIL: NotificationKind[] = ['NEW_LOGIN', 'KYC_RESULT', 'WELCOME'];
+const MANDATORY_EMAIL_KINDS: ReadonlySet<NotificationKind> = new Set(['NEW_LOGIN', 'KYC_RESULT', 'WELCOME']);
 
 export interface NotifyInput {
   userId: string;
@@ -22,23 +21,35 @@ export interface NotifyInput {
   dedupeKey?: string;
 }
 
+interface ClaimedNotificationRow {
+  user_id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  link: string | null;
+}
+
 @Injectable()
 export class NotificationsService implements OnModuleInit {
   private readonly logger = new Logger('Notifications');
+
   constructor(
-    private readonly tx: TxService,
-    private readonly jobs: JobsService,
-    @Inject(MAIL_PROVIDER) private readonly mail: MailProvider,
+    private readonly txService: TxService,
+    private readonly jobsService: JobsService,
+    @Inject(MAIL_PROVIDER) private readonly mailProvider: MailProvider,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
-  onModuleInit() {
-    this.jobs.register(JOB.sendEmail, (d: { notificationId: string }) => this.deliverEmail(d.notificationId));
+  onModuleInit(): void {
+    this.jobsService.register(JOB.sendEmail, (payload: { notificationId: string }) =>
+      this.deliverEmail(payload.notificationId),
+    );
   }
 
-  /** Records an in-app notification inside the caller's transaction; email is queued after commit. */
-  async notify(m: EntityManager, after: AfterCommit, input: NotifyInput): Promise<void> {
-    const res = await m
+  /** Persists an in-app notification inside the caller's transaction and schedules email delivery after commit. */
+  async notify(manager: EntityManager, registerAfterCommit: AfterCommit, input: NotifyInput): Promise<void> {
+    const shouldEmail = input.email !== false;
+    const insertResult = await manager
       .createQueryBuilder()
       .insert()
       .into(Notification)
@@ -48,47 +59,61 @@ export class NotificationsService implements OnModuleInit {
         title: input.title,
         body: input.body,
         link: input.link ?? null,
-        emailStatus: input.email === false ? 'NONE' : 'QUEUED',
+        emailStatus: shouldEmail ? 'QUEUED' : 'NONE',
         dedupeKey: input.dedupeKey ?? null,
       })
       .orIgnore()
       .returning(['id'])
       .execute();
-    const id: string | undefined = res.raw?.[0]?.id;
-    if (id && input.email !== false) after(() => this.jobs.enqueue(JOB.sendEmail, { notificationId: id }, { jobId: `email:${id}` }));
+
+    const notificationId: string | undefined = insertResult.raw?.[0]?.id;
+    if (notificationId && shouldEmail) {
+      registerAfterCommit(() =>
+        this.jobsService.enqueue(JOB.sendEmail, { notificationId }, { jobId: `email:${notificationId}` }),
+      );
+    }
   }
 
-  /** Sends an email directly (verification codes, password reset) — not stored as an in-app item. */
-  async sendDirect(to: string, subject: string, content: Parameters<typeof renderEmail>[0]) {
+  /** Sends an immediate transactional email (OTP codes, password resets) without creating an in-app item. */
+  async sendDirect(recipient: string, subject: string, content: EmailTemplateInput): Promise<void> {
     const { html, text } = renderEmail(content);
-    await this.mail.send({ to, subject, html, text });
+    await this.mailProvider.send({ to: recipient, subject, html, text });
   }
 
-  private async deliverEmail(id: string) {
-    // Claim before calling the provider so a retry or a second worker cannot send twice.
-    const claimed = await this.tx.manager.query(
-      `UPDATE notifications SET email_status = 'SENDING', updated_at = now() WHERE id = $1 AND email_status IN ('QUEUED','FAILED') RETURNING user_id, kind, title, body, link`,
-      [id],
+  private async deliverEmail(notificationId: string): Promise<void> {
+    const claimResult = await this.txService.manager.query(
+      `UPDATE notifications
+       SET email_status = 'SENDING', updated_at = now()
+       WHERE id = $1 AND email_status IN ('QUEUED', 'FAILED')
+       RETURNING user_id, kind, title, body, link`,
+      [notificationId],
     );
-    const row = returnedRows<{ user_id: string; kind: NotificationKind; title: string; body: string; link: string | null }>(claimed)[0];
-    if (!row) return;
-    const user = await this.tx.manager.getRepository(User).findOne({ where: { id: row.user_id } });
-    const wants = user && (user.emailNotifications || ALWAYS_EMAIL.includes(row.kind));
-    if (!wants) {
-      await this.tx.manager.update(Notification, { id }, { emailStatus: 'SKIPPED' });
+
+    const row = returnedRows<ClaimedNotificationRow>(claimResult)[0];
+    if (!row) {
       return;
     }
+
+    const recipientUser = await this.txService.manager.getRepository(User).findOne({ where: { id: row.user_id } });
+    const allowEmail = Boolean(recipientUser && (recipientUser.emailNotifications || MANDATORY_EMAIL_KINDS.has(row.kind)));
+
+    if (!allowEmail || !recipientUser) {
+      await this.txService.manager.update(Notification, { id: notificationId }, { emailStatus: 'SKIPPED' });
+      return;
+    }
+
     try {
-      await this.sendDirect(user.email, row.title, {
+      await this.sendDirect(recipientUser.email, row.title, {
         title: row.title,
-        paragraphs: [`Hi ${user.firstName},`, row.body],
-        cta: row.link ? { label: 'Open PaySplit', url: this.env.WEB_ORIGIN + row.link } : undefined,
+        paragraphs: [`Hi ${recipientUser.firstName},`, row.body],
+        cta: row.link ? { label: 'Open PaySplit', url: `${this.env.WEB_ORIGIN}${row.link}` } : undefined,
       });
-      await this.tx.manager.update(Notification, { id }, { emailStatus: 'SENT' });
-    } catch (err) {
-      await this.tx.manager.update(Notification, { id }, { emailStatus: 'FAILED' });
-      this.logger.warn(`email ${id} failed: ${err instanceof Error ? err.message : err}`);
-      throw err; // let the queue retry with backoff
+      await this.txService.manager.update(Notification, { id: notificationId }, { emailStatus: 'SENT' });
+    } catch (error) {
+      await this.txService.manager.update(Notification, { id: notificationId }, { emailStatus: 'FAILED' });
+      const detail = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`email ${notificationId} failed: ${detail}`);
+      throw error;
     }
   }
 }

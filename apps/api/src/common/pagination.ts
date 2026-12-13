@@ -1,14 +1,20 @@
 import type { Paginated } from '@paysplit/contracts';
 
 export function paginate<T>(items: T[], total: number, page: number, pageSize: number): Paginated<T> {
-  return { items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  return { items, total, page, pageSize, totalPages };
 }
 
-/** Escapes LIKE wildcards so user search text is matched literally. */
-export const likeEscape = (s: string) => `%${s.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+/** Escapes SQL LIKE wildcards so user-supplied search terms match literally. */
+export function likeEscape(rawQuery: string): string {
+  const escaped = rawQuery.replace(/[\\%_]/g, (token) => `\\${token}`);
+  return `%${escaped}%`;
+}
 
-/** TypeORM's postgres driver returns [rows, affected] for UPDATE ... RETURNING and rows for SELECT. */
-export function returnedRows<T = Record<string, any>>(res: unknown): T[] {
-  if (Array.isArray(res) && res.length === 2 && Array.isArray(res[0]) && typeof res[1] === 'number') return res[0] as T[];
-  return Array.isArray(res) ? (res as T[]) : [];
+/** Normalizes TypeORM's raw Postgres query output into a typed row array. */
+export function returnedRows<T = Record<string, any>>(queryResult: unknown): T[] {
+  if (Array.isArray(queryResult) && queryResult.length === 2 && Array.isArray(queryResult[0]) && typeof queryResult[1] === 'number') {
+    return queryResult[0] as T[];
+  }
+  return Array.isArray(queryResult) ? (queryResult as T[]) : [];
 }

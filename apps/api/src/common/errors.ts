@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
-/** Typed application error; the filter turns it into { code, message, fields }. */
+/** Domain-level HTTP exception serialized as `{ code, message, fields }`. */
 export class AppError extends HttpException {
   constructor(
     public readonly code: string,
@@ -12,6 +12,14 @@ export class AppError extends HttpException {
   }
 }
 
-export const notFound = (what = 'Record') => new AppError('NOT_FOUND', `${what} not found`, HttpStatus.NOT_FOUND);
-export const conflict = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
-export const forbidden = (code: string, message: string) => new AppError(code, message, HttpStatus.FORBIDDEN);
+export function notFound(resource = 'Record'): AppError {
+  return new AppError('NOT_FOUND', `${resource} not found`, HttpStatus.NOT_FOUND);
+}
+
+export function conflict(code: string, message: string): AppError {
+  return new AppError(code, message, HttpStatus.CONFLICT);
+}
+
+export function forbidden(code: string, message: string): AppError {
+  return new AppError(code, message, HttpStatus.FORBIDDEN);
+}

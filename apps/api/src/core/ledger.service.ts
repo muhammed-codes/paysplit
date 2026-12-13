@@ -34,78 +34,113 @@ export const accountCode = {
 };
 
 /**
- * Double-entry ledger. Every money movement is one ledger transaction whose signed entries sum to zero.
- * Callers must pass a transactional EntityManager; balances are locked (FOR UPDATE) before they change.
+ * Double-entry ledger service. Every movement creates one balanced transaction
+ * whose signed integer-kobo entries sum to zero.
  */
 @Injectable()
 export class LedgerService {
   async getOrCreateAccount(
-    m: EntityManager,
+    manager: EntityManager,
     code: string,
     kind: LedgerAccountKind,
     userId: string | null,
     walletId: string | null = null,
   ): Promise<LedgerAccount> {
-    await m
+    await manager
       .createQueryBuilder()
       .insert()
       .into(LedgerAccount)
       .values({ code, kind, userId, walletId, balanceKobo: 0 })
       .orIgnore()
       .execute();
-    return this.lock(m, code);
+
+    return this.lock(manager, code);
   }
 
-  /** Locks the account row for the rest of the transaction and returns its current balance. */
-  async lock(m: EntityManager, code: string): Promise<LedgerAccount> {
-    const acc = await m.getRepository(LedgerAccount).createQueryBuilder('a').setLock('pessimistic_write').where('a.code = :code', { code }).getOne();
-    if (!acc) throw new Error(`Ledger account ${code} missing`);
-    return acc;
+  /** Acquires a row-level `FOR UPDATE` lock on the ledger account. */
+  async lock(manager: EntityManager, code: string): Promise<LedgerAccount> {
+    const account = await manager
+      .getRepository(LedgerAccount)
+      .createQueryBuilder('account')
+      .setLock('pessimistic_write')
+      .where('account.code = :code', { code })
+      .getOne();
+
+    if (!account) {
+      throw new Error(`Ledger account ${code} missing`);
+    }
+    return account;
   }
 
-  salary(m: EntityManager, userId: string) {
-    return this.getOrCreateAccount(m, accountCode.salary(userId), 'SALARY', userId);
-  }
-  wallet(m: EntityManager, userId: string, walletId: string) {
-    return this.getOrCreateAccount(m, accountCode.wallet(userId, walletId), 'WALLET', userId, walletId);
-  }
-  clearing(m: EntityManager) {
-    return this.getOrCreateAccount(m, accountCode.clearing, 'CLEARING', null);
-  }
-  inFlight(m: EntityManager) {
-    return this.getOrCreateAccount(m, accountCode.inFlight, 'IN_FLIGHT', null);
+  salary(manager: EntityManager, userId: string): Promise<LedgerAccount> {
+    return this.getOrCreateAccount(manager, accountCode.salary(userId), 'SALARY', userId);
   }
 
-  async post(m: EntityManager, input: PostInput): Promise<LedgerTransaction> {
-    const sum = input.postings.reduce((s, p) => s + p.amountKobo, 0);
-    if (sum !== 0) throw new Error(`Unbalanced ledger transaction ${input.reference}: ${sum}`);
-    if (input.postings.some((p) => !Number.isSafeInteger(p.amountKobo) || p.amountKobo === 0))
+  wallet(manager: EntityManager, userId: string, walletId: string): Promise<LedgerAccount> {
+    return this.getOrCreateAccount(manager, accountCode.wallet(userId, walletId), 'WALLET', userId, walletId);
+  }
+
+  clearing(manager: EntityManager): Promise<LedgerAccount> {
+    return this.getOrCreateAccount(manager, accountCode.clearing, 'CLEARING', null);
+  }
+
+  inFlight(manager: EntityManager): Promise<LedgerAccount> {
+    return this.getOrCreateAccount(manager, accountCode.inFlight, 'IN_FLIGHT', null);
+  }
+
+  private validatePostings(reference: string, postings: Posting[]): void {
+    const netSum = postings.reduce((acc, item) => acc + item.amountKobo, 0);
+    if (netSum !== 0) {
+      throw new Error(`Unbalanced ledger transaction ${reference}: ${netSum}`);
+    }
+
+    const hasInvalidAmount = postings.some((item) => !Number.isSafeInteger(item.amountKobo) || item.amountKobo === 0);
+    if (hasInvalidAmount) {
       throw new Error('Ledger postings must be non-zero integer kobo');
-    for (const p of input.postings) {
-      // User-owned accounts can never go below zero; system accounts (clearing) mirror the outside world.
-      if (p.account.userId && p.account.balanceKobo + p.amountKobo < 0)
+    }
+
+    for (const item of postings) {
+      if (item.account.userId && item.account.balanceKobo + item.amountKobo < 0) {
         throw new AppError('INSUFFICIENT_FUNDS', 'There is not enough money in this account for that.');
+      }
     }
-    const { postings, ...meta } = input;
-    const tx = await m.getRepository(LedgerTransaction).save(m.getRepository(LedgerTransaction).create({
-      ...meta,
-      memo: meta.memo ?? null,
-      walletId: meta.walletId ?? null,
-      beneficiaryId: meta.beneficiaryId ?? null,
-      runId: meta.runId ?? null,
-      transferId: meta.transferId ?? null,
-      salaryPaymentId: meta.salaryPaymentId ?? null,
-    }));
-    await m.getRepository(LedgerEntry).insert(postings.map((p) => ({ transactionId: tx.id, accountId: p.account.id, amountKobo: p.amountKobo })));
-    for (const p of postings) {
-      await m.getRepository(LedgerAccount).increment({ id: p.account.id }, 'balanceKobo', p.amountKobo);
-      p.account.balanceKobo += p.amountKobo;
-    }
-    return tx;
   }
 
-  async balance(m: EntityManager, code: string): Promise<number> {
-    const acc = await m.getRepository(LedgerAccount).findOne({ where: { code } });
-    return acc?.balanceKobo ?? 0;
+  async post(manager: EntityManager, input: PostInput): Promise<LedgerTransaction> {
+    this.validatePostings(input.reference, input.postings);
+
+    const { postings, ...txMetadata } = input;
+    const txRepo = manager.getRepository(LedgerTransaction);
+    const savedTx = await txRepo.save(
+      txRepo.create({
+        ...txMetadata,
+        memo: txMetadata.memo ?? null,
+        walletId: txMetadata.walletId ?? null,
+        beneficiaryId: txMetadata.beneficiaryId ?? null,
+        runId: txMetadata.runId ?? null,
+        transferId: txMetadata.transferId ?? null,
+        salaryPaymentId: txMetadata.salaryPaymentId ?? null,
+      }),
+    );
+
+    const entryRows = postings.map((item) => ({
+      transactionId: savedTx.id,
+      accountId: item.account.id,
+      amountKobo: item.amountKobo,
+    }));
+    await manager.getRepository(LedgerEntry).insert(entryRows);
+
+    const accountRepo = manager.getRepository(LedgerAccount);
+    for (const item of postings) {
+      await accountRepo.increment({ id: item.account.id }, 'balanceKobo', item.amountKobo);
+      item.account.balanceKobo += item.amountKobo;
+    }
+
+    return savedTx;
+  }
+
+  async balance(manager: EntityManager, code: string): Promise<number> {
+    const account = await manager.getRepository(LedgerAccount).findOne({ where: { code } });
+    return account?.balanceKobo ?? 0;
   }
 }

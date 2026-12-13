@@ -2,25 +2,57 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@n
 import * as Sentry from '@sentry/nestjs';
 import type { Response } from 'express';
 
+const STATUS_CODE_MAP: Record<number, string> = {
+  401: 'UNAUTHENTICATED',
+  404: 'NOT_FOUND',
+  429: 'RATE_LIMITED',
+};
+
+function extractHttpMessage(payload: unknown, fallback: string): string {
+  if (typeof payload === 'string') {
+    return payload;
+  }
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const rawMessage = (payload as { message?: unknown }).message;
+    if (Array.isArray(rawMessage) && rawMessage.length > 0) {
+      return String(rawMessage[0]);
+    }
+    if (rawMessage !== undefined) {
+      return String(rawMessage);
+    }
+  }
+  return fallback;
+}
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('Exceptions');
 
   catch(exception: unknown, host: ArgumentsHost) {
-    const res = host.switchToHttp().getResponse<Response>();
+    const response = host.switchToHttp().getResponse<Response>();
+
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
-      const body = exception.getResponse();
-      if (typeof body === 'object' && body && 'code' in body) return res.status(status).json(body);
+      const payload = exception.getResponse();
+
+      if (typeof payload === 'object' && payload !== null && 'code' in payload) {
+        return response.status(status).json(payload);
+      }
+
+      const code = STATUS_CODE_MAP[status] ?? 'REQUEST_FAILED';
       const message =
-        typeof body === 'string' ? body : Array.isArray((body as { message?: unknown }).message)
-          ? String((body as { message: string[] }).message[0])
-          : String((body as { message?: string }).message ?? exception.message);
-      const code = status === 429 ? 'RATE_LIMITED' : status === 404 ? 'NOT_FOUND' : status === 401 ? 'UNAUTHENTICATED' : 'REQUEST_FAILED';
-      return res.status(status).json({ code, message: status === 429 ? 'Too many attempts. Please wait a minute and try again.' : message });
+        status === 429
+          ? 'Too many attempts. Please wait a minute and try again.'
+          : extractHttpMessage(payload, exception.message);
+
+      return response.status(status).json({ code, message });
     }
+
     this.logger.error(exception instanceof Error ? exception.stack : String(exception));
     Sentry.captureException(exception);
-    return res.status(500).json({ code: 'INTERNAL', message: 'Something went wrong on our side. Please try again.' });
+    return response.status(500).json({
+      code: 'INTERNAL',
+      message: 'Something went wrong on our side. Please try again.',
+    });
   }
 }

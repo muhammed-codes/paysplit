@@ -1,7 +1,7 @@
 import { ValueTransformer } from 'typeorm';
 
-/** Postgres bigint comes back as a string; kobo amounts stay well inside Number.MAX_SAFE_INTEGER. */
+/** Maps Postgres `bigint` strings to JS numbers (safe for integer kobo amounts). */
 export const bigintToNumber: ValueTransformer = {
-  to: (v: number | null | undefined) => v,
-  from: (v: string | null) => (v === null || v === undefined ? v : Number(v)),
+  to: (value: number | null | undefined) => value,
+  from: (raw: string | null) => (raw === null || raw === undefined ? raw : Number(raw)),
 };
