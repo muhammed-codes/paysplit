@@ -59,6 +59,6 @@ describe('revokeOtherSessions', () => {
     const { svc, qb } = setup([], 3);
     expect(await svc.revokeOtherSessions('u1', 'keep')).toEqual({ signedOut: 3 });
     expect(qb.where.mock.calls[0]![1]).toEqual({ userId: 'u1' });
-    expect(qb.andWhere).toHaveBeenCalledWith('id <> :keepId', { keepId: 'keep' });
+    expect(qb.andWhere).toHaveBeenCalledWith('id <> :keepSessionId', { keepSessionId: 'keep' });
   });
 });

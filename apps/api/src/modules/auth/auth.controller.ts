@@ -19,80 +19,134 @@ import { SESSION_COOKIE } from './auth.guard';
 import { AuthService, SessionMeta } from './auth.service';
 import { AuthedRequest, CurrentUser, Public } from './decorators';
 
-const meta = (req: AuthedRequest): SessionMeta => ({ ip: req.ip ?? null, userAgent: (req.headers['user-agent'] as string) ?? null });
-const strict = { default: { limit: 5, ttl: 60_000 } };
+const AUTH_THROTTLE = { default: { limit: 5, ttl: 60_000 } } as const;
+
+function extractSessionMeta(request: AuthedRequest): SessionMeta {
+  const userAgentHeader = request.headers['user-agent'];
+  return {
+    ip: request.ip ?? null,
+    userAgent: typeof userAgentHeader === 'string' ? userAgentHeader : null,
+  };
+}
 
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(private readonly authService: AuthService) {}
 
-  @Public() @Throttle(strict) @Post('register')
-  register(@Body(new ZodPipe(registerSchema)) body: z.infer<typeof registerSchema>, @Req() req: AuthedRequest) {
-    return this.auth.register(body, meta(req));
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @Post('register')
+  register(@Body(new ZodPipe(registerSchema)) payload: z.infer<typeof registerSchema>, @Req() request: AuthedRequest) {
+    return this.authService.register(payload, extractSessionMeta(request));
   }
 
-  @Public() @Throttle(strict) @Post('verify-email')
-  async verify(@Body(new ZodPipe(verifyEmailSchema)) body: z.infer<typeof verifyEmailSchema>, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
-    const s = await this.auth.verifyEmail(body.email, body.code, meta(req));
-    res.cookie(SESSION_COOKIE, s.token, this.auth.cookieOptions(s.expiresAt));
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @Post('verify-email')
+  async verify(
+    @Body(new ZodPipe(verifyEmailSchema)) payload: z.infer<typeof verifyEmailSchema>,
+    @Req() request: AuthedRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const session = await this.authService.verifyEmail(payload.email, payload.code, extractSessionMeta(request));
+    response.cookie(SESSION_COOKIE, session.token, this.authService.cookieOptions(session.expiresAt));
     return { ok: true };
   }
 
-  @Public() @Throttle(strict) @HttpCode(200) @Post('resend-code')
-  async resend(@Body(new ZodPipe(resendCodeSchema)) body: z.infer<typeof resendCodeSchema>) {
-    await this.auth.resendCode(body.email, 'VERIFY');
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('resend-code')
+  async resend(@Body(new ZodPipe(resendCodeSchema)) payload: z.infer<typeof resendCodeSchema>) {
+    await this.authService.resendCode(payload.email, 'VERIFY');
     return { ok: true };
   }
 
-  @Public() @Throttle(strict) @HttpCode(200) @Post('login')
-  async login(@Body(new ZodPipe(loginSchema)) body: z.infer<typeof loginSchema>, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
-    const s = await this.auth.login(body, meta(req));
-    res.cookie(SESSION_COOKIE, s.token, this.auth.cookieOptions(s.expiresAt, body.remember));
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('login')
+  async login(
+    @Body(new ZodPipe(loginSchema)) payload: z.infer<typeof loginSchema>,
+    @Req() request: AuthedRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const session = await this.authService.login(payload, extractSessionMeta(request));
+    response.cookie(SESSION_COOKIE, session.token, this.authService.cookieOptions(session.expiresAt, payload.remember));
     return { ok: true };
   }
 
-  @Public() @HttpCode(200) @Post('logout')
-  async logout(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
-    await this.auth.logout(req.sessionId);
-    res.clearCookie(SESSION_COOKIE, { path: '/' });
+  @Public()
+  @HttpCode(200)
+  @Post('logout')
+  async logout(@Req() request: AuthedRequest, @Res({ passthrough: true }) response: Response) {
+    await this.authService.logout(request.sessionId);
+    response.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   }
 
-  @Public() @Throttle(strict) @HttpCode(200) @Post('forgot-password')
-  async forgot(@Body(new ZodPipe(forgotPasswordSchema)) body: z.infer<typeof forgotPasswordSchema>) {
-    await this.auth.resendCode(body.email, 'RESET').catch(() => undefined);
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('forgot-password')
+  async forgot(@Body(new ZodPipe(forgotPasswordSchema)) payload: z.infer<typeof forgotPasswordSchema>) {
+    await this.authService.resendCode(payload.email, 'RESET').catch(() => undefined);
     return { ok: true };
   }
 
-  @Public() @Throttle(strict) @HttpCode(200) @Post('reset-password')
-  async reset(@Body(new ZodPipe(resetPasswordSchema)) body: z.infer<typeof resetPasswordSchema>, @Req() req: AuthedRequest) {
-    await this.auth.resetPassword(body.email, body.code, body.password, meta(req));
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('reset-password')
+  async reset(
+    @Body(new ZodPipe(resetPasswordSchema)) payload: z.infer<typeof resetPasswordSchema>,
+    @Req() request: AuthedRequest,
+  ) {
+    await this.authService.resetPassword(payload.email, payload.code, payload.password, extractSessionMeta(request));
     return { ok: true };
   }
 
-  @Throttle(strict) @HttpCode(200) @Post('set-password')
-  async setPassword(@CurrentUser() user: User, @Body(new ZodPipe(setPasswordSchema)) body: z.infer<typeof setPasswordSchema>) {
-    await this.auth.setPassword(user.id, body.password);
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('set-password')
+  async setPassword(
+    @CurrentUser() currentUser: User,
+    @Body(new ZodPipe(setPasswordSchema)) payload: z.infer<typeof setPasswordSchema>,
+  ) {
+    await this.authService.setPassword(currentUser.id, payload.password);
     return { ok: true };
   }
 
-  @Throttle(strict) @HttpCode(200) @Post('change-password')
-  async change(@CurrentUser() user: User, @Body(new ZodPipe(changePasswordSchema)) body: z.infer<typeof changePasswordSchema>, @Req() req: AuthedRequest) {
-    await this.auth.changePassword(user, body.currentPassword, body.newPassword, req.sessionId);
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('change-password')
+  async change(
+    @CurrentUser() currentUser: User,
+    @Body(new ZodPipe(changePasswordSchema)) payload: z.infer<typeof changePasswordSchema>,
+    @Req() request: AuthedRequest,
+  ) {
+    await this.authService.changePassword(currentUser, payload.currentPassword, payload.newPassword, request.sessionId);
     return { ok: true };
   }
 
-  @Get('sessions') sessions(@CurrentUser() user: User, @Req() req: AuthedRequest) {
-    return this.auth.listSessions(user.id, req.sessionId);
+  @Get('sessions')
+  sessions(@CurrentUser() currentUser: User, @Req() request: AuthedRequest) {
+    return this.authService.listSessions(currentUser.id, request.sessionId);
   }
 
-  @Throttle(strict) @HttpCode(200) @Post('sessions/revoke-others') revokeOthers(@CurrentUser() user: User, @Req() req: AuthedRequest) {
-    return this.auth.revokeOtherSessions(user.id, req.sessionId);
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('sessions/revoke-others')
+  revokeOthers(@CurrentUser() currentUser: User, @Req() request: AuthedRequest) {
+    return this.authService.revokeOtherSessions(currentUser.id, request.sessionId);
   }
 
-  @Throttle(strict) @HttpCode(200) @Post('sessions/:id/revoke') async revoke(@CurrentUser() user: User, @Param('id', new ParseUUIDPipe()) sid: string) {
-    await this.auth.revokeSession(user.id, sid);
+  @Throttle(AUTH_THROTTLE)
+  @HttpCode(200)
+  @Post('sessions/:id/revoke')
+  async revoke(@CurrentUser() currentUser: User, @Param('id', new ParseUUIDPipe()) sessionId: string) {
+    await this.authService.revokeSession(currentUser.id, sessionId);
     return { ok: true };
   }
 }

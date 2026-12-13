@@ -10,10 +10,12 @@ import { SupportService } from './support.service';
 @ApiTags('support')
 @Controller('support')
 export class SupportController {
-  constructor(private readonly svc: SupportService) {}
+  constructor(private readonly supportService: SupportService) {}
 
-  @Throttle({ default: { limit: 5, ttl: 60_000 } }) @HttpCode(201) @Post('requests')
-  create(@CurrentUser() u: User, @Body(new ZodPipe(supportRequestSchema)) b: SupportRequestInput) {
-    return this.svc.create(u, b);
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(201)
+  @Post('requests')
+  create(@CurrentUser() user: User, @Body(new ZodPipe(supportRequestSchema)) payload: SupportRequestInput) {
+    return this.supportService.create(user, payload);
   }
 }
