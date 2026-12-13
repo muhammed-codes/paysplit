@@ -12,7 +12,7 @@ const dmSans = DM_Sans({ subsets: ['latin'], weight: ['400', '500'], variable: '
 
 export const metadata: Metadata = {
   title: { default: 'PaySplit', template: '%s · PaySplit' },
-  description: 'We automate salary partitions that ignite financial clarity.',
+  description: 'Route every paycheck automatically with total clarity.',
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#33a7f5' };
 
