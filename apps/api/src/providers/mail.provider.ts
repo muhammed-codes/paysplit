@@ -4,28 +4,41 @@ import { MailMessage, MailProvider, ProviderError } from './ports';
 
 export class ResendMailProvider implements MailProvider {
   readonly name = 'resend';
-  private readonly client: Resend;
+  private readonly resendClient: Resend;
+
   constructor(
     apiKey: string,
-    private readonly from: string,
+    private readonly senderAddress: string,
   ) {
-    this.client = new Resend(apiKey);
+    this.resendClient = new Resend(apiKey);
   }
-  async send(msg: MailMessage) {
-    const { data, error } = await this.client.emails.send({ from: this.from, to: msg.to, subject: msg.subject, html: msg.html, text: msg.text });
-    if (error) throw new ProviderError(this.name, error.message, true);
+
+  async send(message: MailMessage): Promise<{ id: string | null }> {
+    const { data, error } = await this.resendClient.emails.send({
+      from: this.senderAddress,
+      to: message.to,
+      subject: message.subject,
+      html: message.html,
+      text: message.text,
+    });
+
+    if (error) {
+      throw new ProviderError(this.name, error.message, true);
+    }
     return { id: data?.id ?? null };
   }
 }
 
-/** Local/test only: writes the subject to the log (never the body, which may hold codes). */
+/** Development/test mail adapter that logs masked recipient + subject without exposing OTPs. */
 export class LogMailProvider implements MailProvider {
   readonly name = 'log';
   private readonly logger = new Logger('Mail');
   readonly outbox: MailMessage[] = [];
-  async send(msg: MailMessage) {
-    this.outbox.push(msg);
-    this.logger.log(`mail to=${msg.to.replace(/(^.).*(@.*$)/, '$1***$2')} subject="${msg.subject}"`);
+
+  async send(message: MailMessage): Promise<{ id: string | null }> {
+    this.outbox.push(message);
+    const maskedRecipient = message.to.replace(/(^.).*(@.*$)/, '$1***$2');
+    this.logger.log(`mail to=${maskedRecipient} subject="${message.subject}"`);
     return { id: null };
   }
 }
