@@ -1,142 +1,141 @@
 # PaySplit
 
-PaySplit splits a salary the moment it lands. Each user gets a dedicated bank account for their salary. When money arrives, their split rules run in priority order. Each rule sends a fixed amount or a percentage to a savings wallet inside PaySplit, or by bank transfer to a beneficiary. Whatever is left stays in the salary account.
+**PaySplit** is a full-stack salary automation platform. Each verified user is assigned a dedicated virtual collection account; whenever a salary payment lands, active split rules execute deterministically in priority order—allocating fixed amounts or percentages into internal savings wallets and external bank beneficiaries, while leaving any unallocated remainder in the salary account.
 
-- **Web:** https://paysplit-olareign.vercel.app
-- **API:** https://paysplit-api-rhe8.onrender.com (OpenAPI docs at `/docs`, health at `/health`)
-- **Admin console:** `/admin/sign-in` on the web app
-- **Tool-choice writeup:** [TOOL_CHOICE.md](TOOL_CHOICE.md)
+- **Local Web:** `http://localhost:3100`
+- **Local API:** `http://localhost:4100` (OpenAPI docs at `/docs`, health at `/health`)
+- **Admin Console:** `/admin/sign-in`
+- **Tool-Choice Writeup:** [TOOL_CHOICE.md](TOOL_CHOICE.md)
 
-Payments and KYC run against **Paystack test mode** and the **Dojah sandbox**. No real money moves.
+Payments and identity verification integrate with **Paystack (Test Mode)** and **Dojah (Sandbox)**—no real funds are moved.
 
 ![Landing page](.github/screenshots/landing.jpg)
 
-## Screens
+## Product Screens
 
-| Dashboard | Split rules |
+| Dashboard | Split Rules |
 |---|---|
 | ![Dashboard](.github/screenshots/dashboard.jpg) | ![Split rules](.github/screenshots/rules.jpg) |
 
-| Splits | One split, rule by rule |
+| Split Runs | Run Breakdown |
 |---|---|
 | ![Splits](.github/screenshots/splits.jpg) | ![Split detail](.github/screenshots/split-detail.jpg) |
 
-| Transactions | Wallets and beneficiaries |
+| Transactions | Wallets & Beneficiaries |
 |---|---|
 | ![Transactions](.github/screenshots/transactions.jpg) | ![Destinations](.github/screenshots/destinations.jpg) |
 
-| Admin: split runs | Phone (390px) |
+| Admin Operations | Mobile View (390px) |
 |---|---|
-| ![Admin split runs](.github/screenshots/admin-runs.jpg) | <img src=".github/screenshots/phone-split-detail.jpg" width="260" alt="Split detail on a phone"> |
+| ![Admin split runs](.github/screenshots/admin-runs.jpg) | <img src=".github/screenshots/phone-split-detail.jpg" width="260" alt="Split detail on mobile"> |
 
-## How it works
+## Architecture Overview
 
 ```
-Paystack (DVA credit)
-   │  webhook, HMAC-SHA512 over the raw body
+Paystack DVA Credit
+   │  Webhook (HMAC-SHA512 verified on raw body)
    ▼
-provider_events (unique per event id) ──► salary_payments (one per event)
+provider_events (deduped by event key) ──► salary_payments (1 per event)
    │
-   ▼  BullMQ job, one split run per salary payment (unique index)
-split run ── rules in priority order ──► wallet credit   (ledger only)
-                                     └─► bank transfer   (Paystack transfer)
-                                              │
-                         transfer.success / failed / reversed webhooks
-                         + a sweep that reconciles UNCONFIRMED transfers
+   ▼  BullMQ job (at most 1 split run per salary payment)
+Split Engine (priority order) ──► Wallet Credit (double-entry ledger)
+                              └─► Bank Payout   (Paystack transfer)
+                                       │
+                  transfer.success / failed / reversed webhooks
+                  + periodic sweep reconciling UNCONFIRMED transfers
 ```
 
-- **Double-entry ledger.** Every movement is a ledger transaction whose entries sum to zero. Balances are derived from entries and are never edited directly. Money is stored as integer kobo.
-- **Idempotency everywhere money moves.**
-  - Webhooks are deduplicated by provider event id.
-  - Each salary payment gets at most one split run.
-  - Transfer references are unique.
-  - "Run split now" requires an `Idempotency-Key`, which is claimed in the database before any work starts.
-- **No guessing on timeouts.** A transfer the provider has not confirmed is marked `UNCONFIRMED`. It is re-checked with the provider before anything retries or refunds it. Failed or reversed transfers return their money to the salary account.
-- **Ports and adapters.** Payments, KYC and mail sit behind interfaces in `apps/api/src/providers/ports.ts`: Paystack, Dojah and Resend in production, and `noop`/`log` adapters locally. Config is validated at start-up, and production refuses `noop` providers and test keys.
-- **Sessions.** The API token lives in an httpOnly cookie. The Next.js app calls the API from the server through `/api/*`, so the browser never holds the token. The session row is checked on every request.
+### Core Guarantees
 
-## Repository layout
+- **Double-Entry Ledger (`apps/api/src/core/ledger.service.ts`):** Every financial movement posts a balanced transaction whose integer-kobo entries sum to zero. Account balances are locked (`FOR UPDATE`) on mutation and never edited directly.
+- **Strict Idempotency (`apps/api/src/core/idempotency.ts`):**
+  - Incoming webhooks are deduplicated by provider event key.
+  - Each salary payment triggers at most one split run.
+  - Outbound transfers use unique lowercase references (`ps-<run>-<pos>-<ts>`).
+  - Manual `POST /splits/run-now` and `POST /wallets/:id/withdraw` require an `Idempotency-Key` claimed in PostgreSQL prior to execution.
+- **Safe Timeout & Failure Handling:** Unconfirmed transfers stay `UNCONFIRMED` and are reconciled against the provider before any retry or refund. Failed or reversed payouts automatically credit funds back to the salary account.
+- **Provider-Agnostic Ports (`apps/api/src/providers/ports.ts`):** Payments, KYC, and email sit behind clean interfaces (`Paystack`, `Dojah`, `Resend` in production; `noop`/`log` adapters locally). Startup config validation rejects `noop`/`log` adapters in production.
+- **Session Security:** Browser requests proxy through Next.js `/api/*` using an `httpOnly` cookie (`ps_session`) and CSRF header (`X-Requested-With: paysplit`), backed by server-side session rows checked on every request.
+
+## Monorepo Structure
 
 ```
-apps/api            NestJS 11, TypeORM, BullMQ, Postgres, Redis
-  src/modules       auth, onboarding (KYC + account), destinations, splits, activity, admin
-  src/providers     Paystack, Dojah, Resend, noop adapters
-  src/migrations    forward-only SQL migrations
-  test/             e2e tests against a real Postgres
-apps/web            Next.js 15 (App Router), Tailwind 4
-packages/contracts  zod schemas shared by the API and the web
+apps/api            NestJS 11, TypeORM, BullMQ, PostgreSQL, Redis
+  src/common        Crypto, pagination, exception filter, Zod pipe, proxy IP middleware
+  src/config        Validated environment loader (auto-loads .env locally)
+  src/core          Ledger, transactions, idempotency, BullMQ jobs, audit, notifications
+  src/database      DataSource, forward-only migrations, admin seeding
+  src/entities      TypeORM entities
+  src/modules       auth, onboarding, destinations, splits, activity, support, admin
+  src/providers     Paystack, Dojah, Resend, and noop/log adapters
+  test/             End-to-end tests against PostgreSQL
+apps/web            Next.js 15 (App Router), React 19, Tailwind CSS 4
+  e2e/              Route and HTTP smoke checks
+packages/contracts  Shared Zod schemas, enums, date helpers, and kobo math
 ```
 
-## Run locally
+## Local Setup
 
-Requirements: Node 22, pnpm 10 and Docker.
+Prerequisites: **Node.js 22+**, **pnpm 10**, and **Docker**.
 
-```bash
-pnpm install
-```
+1. Install dependencies:
+   ```bash
+   pnpm install
+   ```
 
-```bash
-docker compose up -d
-```
+2. Start PostgreSQL (`localhost:55440`) and Redis (`localhost:6390`):
+   ```bash
+   docker compose up -d
+   ```
 
-This starts Postgres on `localhost:55440` and Redis on `localhost:6390`.
+3. Configure environment files:
+   ```bash
+   cp apps/api/.env.example apps/api/.env
+   cp apps/web/.env.example apps/web/.env.local
+   ```
+   Populate `SESSION_SECRET` and `DATA_ENCRYPTION_KEY` in `apps/api/.env` (see `.env.example` for `openssl` commands). For offline/local runs without third-party keys, set:
+   ```env
+   PAYMENT_PROVIDER=noop
+   KYC_PROVIDER=noop
+   MAIL_PROVIDER=log
+   ```
+   Optionally set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to provision an admin user during migration.
 
-```bash
-cp apps/api/.env.example apps/api/.env
-```
+4. Run database migrations:
+   ```bash
+   pnpm --filter @paysplit/api db:migrate
+   ```
 
-```bash
-cp apps/web/.env.example apps/web/.env.local
-```
+5. Start all apps in development mode:
+   ```bash
+   pnpm dev
+   ```
+   - Web app: `http://localhost:3100`
+   - API server: `http://localhost:4100` (Swagger UI at `/docs`)
 
-Fill in `SESSION_SECRET` and `DATA_ENCRYPTION_KEY` (the example file shows how to generate them). Set `PAYMENT_PROVIDER=noop`, `KYC_PROVIDER=noop` and `MAIL_PROVIDER=log` to run without any provider keys.
-
-```bash
-pnpm --filter api db:migrate
-```
-
-```bash
-pnpm dev
-```
-
-The API runs on http://localhost:4100 and the web app on http://localhost:3100.
-
-Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to get an admin account. The migrate step creates the admin, or updates its password on each deploy. It refuses to promote an existing customer account.
-
-## Tests
+## Verification & Tests
 
 ```bash
 pnpm typecheck
-```
-
-```bash
 pnpm test
 ```
 
-API tests run with Vitest and cover two levels:
-- **Unit tests** for the allocation maths, transfer references, webhook signatures and env validation.
-- **e2e tests** against a disposable Postgres database. They cover:
-  - duplicate and concurrent webhooks
-  - one run per salary payment
-  - "run now" replay and races
-  - ledger invariants
-  - transfer success, failure and reversal races
-  - concurrent wallet withdrawals
-  - the KYC gate
+- **Contracts (`packages/contracts`):** Vitest unit tests for kobo arithmetic, phone/calendar validation, and Zod schemas.
+- **API (`apps/api`):** Vitest unit specs (allocation engine, transfer references, session handling, admin filters, Dojah adapter, avatar validation, proxy IP) plus PostgreSQL-backed e2e suites covering duplicate/concurrent webhooks, split run uniqueness, idempotency replay, ledger invariants, transfer outcomes, concurrent wallet withdrawals, KYC gating, and schema-migration parity.
+- **Web (`apps/web`):** App Router smoke suite (`apps/web/e2e/smoke.mjs`).
 
-## Deploy
+## Deployment
 
-| Part | Host | Notes |
+| Service | Platform | Configuration |
 |---|---|---|
-| Web | Vercel | root `apps/web`, env `API_URL` |
-| API + worker | Render | start runs `node dist/migrate.js && node dist/main.js` |
-| Database | Neon Postgres | migrations run before the server starts |
-| Queue | Redis | BullMQ jobs and rate limits |
+| Web | Vercel | Root directory `apps/web`, set `API_URL` (and optional `PROXY_SECRET`) |
+| API + Worker | Render | Start command: `node dist/migrate.js && node dist/main.js` |
+| Database | Neon Postgres | Migrations run automatically before API startup |
+| Queue / Rate Limit | Redis | Used by BullMQ and `@nestjs/throttler` |
 
-Secrets live only in the host settings. Set the Paystack webhook URL to `<api>/webhooks/payments/paystack` (or `<web>/api/webhooks/payments/paystack`, which the web app rewrites to the API unchanged).
+Configure your Paystack webhook URL to `<api-url>/webhooks/payments/paystack` (or `<web-url>/api/webhooks/payments/paystack`).
 
-## Not verified
+## Scope & Sandbox Notes
 
-- Live (non-test) money movement and real bank settlement timing.
-- Provider behaviour beyond the Paystack test mode and the Dojah sandbox.
-- Real devices beyond browser emulation at 390, 768 and 1280px.
+- All payment transfers and KYC checks run against provider test/sandbox environments; no live bank settlement occurs.
+- UI responsiveness has been tested across desktop (`1280px`), tablet (`768px`), and mobile (`390px`) viewports.
