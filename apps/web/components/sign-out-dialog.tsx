@@ -21,8 +21,8 @@ export function SignOutDialog({ onCancel, to = '/auth/sign-in', what = 'your acc
   return (
     <TopRightLayer label="Sign out" onClose={onCancel}>
       <div className="border-b border-[#e4e4e4] px-[24px] pb-[16px] pt-[24px]">
-        <p className="text-[18px] font-medium text-[#101828]">Sign out of Paysplit?</p>
-        <p className="mt-[4px] text-[14px] leading-[20px] text-[#475467]">If you sign out you&apos;ll need to sign in again to access {what}.</p>
+        <p className="text-[18px] font-medium text-[#101828]">Leave your PaySplit session?</p>
+        <p className="mt-[4px] text-[14px] leading-[20px] text-[#475467]">You&apos;ll need to enter your email and password again to access {what}.</p>
       </div>
       <div className="grid grid-cols-2 gap-[12px] p-[24px]">
         <button type="button" onClick={onCancel} className={`${btn} border border-[#d0d5dd] text-[#344054]`}>

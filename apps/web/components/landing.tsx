@@ -27,17 +27,17 @@ export function Landing({ children }: { children?: ReactNode }) {
           <span className="text-[16px] font-medium text-white">Paysplit</span>
         </Link>
         <nav className="hidden items-center gap-[40px] lg:flex text-[16px] leading-[24px] text-[#faf9f6]">
-          <span>About PaySplit</span>
-          <span>Blog</span>
-          <span>Contact</span>
+          <span>How It Works</span>
+          <span>Security</span>
+          <span>Support</span>
         </nav>
         <div className="flex shrink-0 items-center gap-[4px] lg:w-[240px] lg:justify-between lg:gap-0">
           <Link href="/auth/sign-in" className="flex h-[44px] items-center gap-[8px] rounded-[12px] px-[12px] text-[14px] text-white lg:h-[60px] lg:px-[16px]">
-            Login
+            Sign in
             <Image src="/figma/arrow-right-white.svg" alt="" width={16} height={16} />
           </Link>
           <Link href="/auth/sign-up" className="flex h-[44px] items-center gap-[8px] rounded-[12px] bg-[#33a7f5] px-[12px] text-[13.846px] leading-[1.3] text-white lg:h-[60px] lg:px-[16px]">
-            Get Started
+            Start Free
             <Image src="/figma/arrow-right-white-2.svg" alt="" width={16} height={16} />
           </Link>
         </div>
@@ -70,7 +70,7 @@ export function Landing({ children }: { children?: ReactNode }) {
               className="font-[family-name:var(--font-arimo)] font-normal text-white"
               style={{ maxWidth: u(493), fontSize: u(70), lineHeight: u(61) }}
             >
-              We automate salary partitions that ignite financial clarity.
+              Route every paycheck automatically with total clarity.
             </h1>
             <Badges />
           </div>
@@ -79,7 +79,7 @@ export function Landing({ children }: { children?: ReactNode }) {
         {/* Phones, tablets and portrait screens: the same parts stacked; the laptop sits on the bottom edge. */}
         <div className="relative flex flex-col items-start gap-[24px] px-[16px] pt-[40px] sm:px-[32px] desk:hidden">
           <h1 className="w-full max-w-[493px] font-[family-name:var(--font-arimo)] text-[40px] font-normal leading-[1.05] text-white sm:text-[56px]">
-            We automate salary partitions that ignite financial clarity.
+            Route every paycheck automatically with total clarity.
           </h1>
           <Badges />
         </div>
