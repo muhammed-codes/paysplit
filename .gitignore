@@ -1,0 +1,16 @@
+node_modules
+dist
+.next
+.turbo
+coverage
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+# planning docs live outside the repo; keep stray markdown out of history
+docs/
+*.md
+!README.md
+.claude/
+*.tsbuildinfo
