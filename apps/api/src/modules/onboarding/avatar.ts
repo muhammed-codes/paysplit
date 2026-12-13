@@ -1,14 +1,23 @@
-/** Largest thumbnail we keep. The client sends about 160px square, which is well under this. */
 export const AVATAR_MAX_BYTES = 60_000;
+const MIN_AVATAR_BYTES = 100;
 
 /**
- * Turns the client's base64 thumbnail into bytes we are willing to store: a real JPEG (FF D8 FF ... FF D9), within size.
- * Returns null for anything else, so a bad photo never blocks identity verification.
+ * Validates a base64-encoded JPEG avatar thumbnail (SOI `FF D8 FF` .. EOI `FF D9`).
+ * Returns null for invalid or oversized inputs so avatar issues never block KYC.
  */
-export function decodeAvatar(b64: string | undefined): Buffer | null {
-  if (!b64) return null;
-  const buf = Buffer.from(b64, 'base64');
-  if (buf.length < 100 || buf.length > AVATAR_MAX_BYTES) return null;
-  const jpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff && buf[buf.length - 2] === 0xff && buf[buf.length - 1] === 0xd9;
-  return jpeg ? buf : null;
+export function decodeAvatar(base64Payload: string | undefined): Buffer | null {
+  if (!base64Payload) {
+    return null;
+  }
+
+  const imageBytes = Buffer.from(base64Payload, 'base64');
+  if (imageBytes.length < MIN_AVATAR_BYTES || imageBytes.length > AVATAR_MAX_BYTES) {
+    return null;
+  }
+
+  const hasJpegHeader = imageBytes[0] === 0xff && imageBytes[1] === 0xd8 && imageBytes[2] === 0xff;
+  const hasJpegFooter =
+    imageBytes[imageBytes.length - 2] === 0xff && imageBytes[imageBytes.length - 1] === 0xd9;
+
+  return hasJpegHeader && hasJpegFooter ? imageBytes : null;
 }

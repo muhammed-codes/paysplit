@@ -8,87 +8,130 @@ import { CollectionAccount, User } from '../../entities';
 import { ProviderError } from '../../providers/ports';
 import { assertKycApproved } from './kyc-gate';
 
+const PENDING_COOLDOWN_MS = 2 * 60_000;
+
 @Injectable()
 export class AccountService implements OnModuleInit {
   private readonly logger = new Logger('CollectionAccount');
+
   constructor(
-    private readonly tx: TxService,
-    private readonly jobs: JobsService,
-    private readonly providers: ProvidersService,
+    private readonly txService: TxService,
+    private readonly jobsService: JobsService,
+    private readonly providersService: ProvidersService,
     private readonly notifications: NotificationsService,
   ) {}
 
-  onModuleInit() {
-    this.jobs.register(JOB.createCollectionAccount, (d: { userId: string }) => this.provision(d.userId));
+  onModuleInit(): void {
+    this.jobsService.register(JOB.createCollectionAccount, (payload: { userId: string }) =>
+      this.provision(payload.userId),
+    );
   }
 
   get(userId: string) {
-    return this.tx.manager.getRepository(CollectionAccount).findOne({ where: { userId } });
+    return this.txService.manager.getRepository(CollectionAccount).findOne({ where: { userId } });
   }
 
   async request(user: User) {
     assertKycApproved(user);
-    const existing = await this.get(user.id);
-    if (existing?.status === 'ACTIVE') return existing;
-    if (existing?.status === 'PENDING' && existing.updatedAt > new Date(Date.now() - 2 * 60_000))
+    const currentAccount = await this.get(user.id);
+
+    if (currentAccount?.status === 'ACTIVE') {
+      return currentAccount;
+    }
+
+    const recentlyRequested =
+      currentAccount?.status === 'PENDING' && currentAccount.updatedAt > new Date(Date.now() - PENDING_COOLDOWN_MS);
+    if (recentlyRequested) {
       throw new AppError('ACCOUNT_PENDING', 'Your account is being set up. This usually takes a minute.', 409);
-    await this.jobs.enqueue(JOB.createCollectionAccount, { userId: user.id }, { jobId: `dva:${user.id}:${Date.now()}` });
+    }
+
+    await this.jobsService.enqueue(
+      JOB.createCollectionAccount,
+      { userId: user.id },
+      { jobId: `dva:${user.id}:${Date.now()}` },
+    );
     return this.get(user.id);
   }
 
-  /** Idempotent: one row per user (unique), provider called only while the row is not ACTIVE. */
-  async provision(userId: string) {
-    const user = await this.tx.manager.getRepository(User).findOneOrFail({ where: { id: userId } });
-    if (user.kycStatus !== 'APPROVED') return;
-    const provider = this.providers.paymentFor(user);
-    await this.tx.manager
+  async provision(userId: string): Promise<void> {
+    const accountOwner = await this.txService.manager.getRepository(User).findOneOrFail({ where: { id: userId } });
+    if (accountOwner.kycStatus !== 'APPROVED') {
+      return;
+    }
+
+    const paymentAdapter = this.providersService.paymentFor(accountOwner);
+    await this.txService.manager
       .createQueryBuilder()
       .insert()
       .into(CollectionAccount)
-      .values({ userId, provider: provider.name, status: 'PENDING' })
+      .values({ userId, provider: paymentAdapter.name, status: 'PENDING' })
       .orIgnore()
       .execute();
-    const row = await this.get(userId);
-    if (!row || row.status === 'ACTIVE') return;
+
+    const record = await this.get(userId);
+    if (!record || record.status === 'ACTIVE') {
+      return;
+    }
+
     try {
-      const res = await provider.createCollectionAccount({ email: user.email, firstName: user.firstName, lastName: user.lastName, phone: user.phoneNumber });
-      await this.tx.run(async (m, after) => {
-        await m.getRepository(CollectionAccount).update(
+      const provisioned = await paymentAdapter.createCollectionAccount({
+        email: accountOwner.email,
+        firstName: accountOwner.firstName,
+        lastName: accountOwner.lastName,
+        phone: accountOwner.phoneNumber,
+      });
+
+      await this.txService.run(async (manager, afterCommit) => {
+        await manager.getRepository(CollectionAccount).update(
           { userId },
           {
-            provider: provider.name,
-            providerCustomerCode: res.customerRef,
-            accountNumber: res.accountNumber,
-            accountName: res.accountName,
-            bankName: res.bankName,
-            status: res.ready ? 'ACTIVE' : 'PENDING',
+            provider: paymentAdapter.name,
+            providerCustomerCode: provisioned.customerRef,
+            accountNumber: provisioned.accountNumber,
+            accountName: provisioned.accountName,
+            bankName: provisioned.bankName,
+            status: provisioned.ready ? 'ACTIVE' : 'PENDING',
             failureReason: null,
           },
         );
-        if (res.ready)
-          await this.notifications.notify(m, after, {
+
+        if (provisioned.ready) {
+          await this.notifications.notify(manager, afterCommit, {
             userId,
             kind: 'KYC_RESULT',
             title: 'Your salary account is ready',
-            body: `Share ${res.accountNumber} (${res.bankName}) with your employer. Salary paid into it is split by your rules.`,
+            body: `Share ${provisioned.accountNumber} (${provisioned.bankName}) with your employer. Salary paid into it is split by your rules.`,
             link: '/dashboard',
             dedupeKey: `dva-ready:${userId}`,
           });
+        }
       });
-    } catch (err) {
-      const reason = err instanceof ProviderError ? err.userMessage : 'We could not create your account right now.';
-      await this.tx.manager.getRepository(CollectionAccount).update({ userId }, { status: 'FAILED', failureReason: reason.slice(0, 300) });
-      this.logger.warn(`provision ${userId} failed: ${err instanceof Error ? err.message : err}`);
-      if (err instanceof ProviderError && err.retryable) throw err;
+    } catch (error) {
+      const failureReason =
+        error instanceof ProviderError ? error.userMessage : 'We could not create your account right now.';
+      await this.txService.manager
+        .getRepository(CollectionAccount)
+        .update({ userId }, { status: 'FAILED', failureReason: failureReason.slice(0, 300) });
+
+      this.logger.warn(`provision ${userId} failed: ${error instanceof Error ? error.message : error}`);
+      if (error instanceof ProviderError && error.retryable) {
+        throw error;
+      }
     }
   }
 
-  /** Webhook path for providers that assign the account asynchronously. */
-  async markAssigned(customerRef: string, data: { accountNumber: string; accountName: string; bankName: string }) {
-    await this.tx.manager.getRepository(CollectionAccount).update({ providerCustomerCode: customerRef }, { ...data, status: 'ACTIVE', failureReason: null });
+  async markAssigned(
+    customerRef: string,
+    accountDetails: { accountNumber: string; accountName: string; bankName: string },
+  ): Promise<void> {
+    await this.txService.manager
+      .getRepository(CollectionAccount)
+      .update({ providerCustomerCode: customerRef }, { ...accountDetails, status: 'ACTIVE', failureReason: null });
   }
 
-  async markFailed(customerRef: string, reason: string) {
-    await this.tx.manager.getRepository(CollectionAccount).update({ providerCustomerCode: customerRef }, { status: 'FAILED', failureReason: reason });
+  async markFailed(customerRef: string, reason: string): Promise<void> {
+    await this.txService.manager
+      .getRepository(CollectionAccount)
+      .update({ providerCustomerCode: customerRef }, { status: 'FAILED', failureReason: reason });
   }
 }
