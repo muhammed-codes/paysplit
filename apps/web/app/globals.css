@@ -1,17 +1,17 @@
 @import 'tailwindcss';
 @custom-variant desk (@media (min-width: 1024px) and (orientation: landscape));
 
-/* One set of colour tokens, light and dark. Accent and layout follow the PaySplit Figma. */
+/* PaySplit design tokens aligned with the Figma system */
 :root {
-  --bg: #f6f9fc;
+  --bg: #f5f8fc;
   --surface: #ffffff;
-  --surface-2: #f3f6f9;
-  --border: #e5ebf1;
+  --surface-2: #f1f5f9;
+  --border: #e2e8f0;
   --text: #0f172a;
   --muted: #64748b;
   --accent: #2ea3f2;
-  --accent-strong: #1689d6;
-  --accent-soft: #e8f4fd;
+  --accent-strong: #1285d4;
+  --accent-soft: #e6f4fe;
   --ok: #16a34a;
   --ok-soft: #e7f6ec;
   --warn: #d97706;
@@ -19,9 +19,10 @@
   --bad: #dc2626;
   --bad-soft: #fde8e8;
   --info: #2563eb;
-  --hero: radial-gradient(120% 140% at 70% 10%, #0f2a44 0%, #050b14 55%, #000 100%);
+  --hero: radial-gradient(120% 140% at 70% 10%, #0f2a44 0%, #050b14 55%, #000000 100%);
+  --card-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.04);
   --ctl-h: 2.75rem;
-  --radius: 0.875rem;
+  --radius: 1rem;
   color-scheme: light;
 }
 
@@ -52,20 +53,22 @@ body {
   background: var(--bg);
   color: var(--text);
 }
+
 body {
   font-feature-settings: 'tnum' 1;
 }
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
 @layer base {
-  /* In the base layer so a field whose border already shows focus can opt out with outline-none. */
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 }
-/* Phones: 16px controls (no iOS zoom), 44px taps. */
+
 @media (max-width: 699px) {
   input,
   select,
@@ -73,19 +76,23 @@ body {
     font-size: 16px !important;
   }
 }
+
 .skeleton {
   background: linear-gradient(90deg, var(--surface-2) 25%, var(--border) 50%, var(--surface-2) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.2s infinite;
 }
+
 @keyframes shimmer {
   to {
     background-position: -200% 0;
   }
 }
+
 dialog::backdrop {
   background: rgb(2 6 23 / 0.55);
 }
+
 @media (prefers-reduced-motion: reduce) {
   .skeleton {
     animation: none;

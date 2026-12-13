@@ -1,4 +1,3 @@
-/** Plain-language labels and status tones. Tone colours: red = needs you now, amber = soon, grey = waiting, green = done, blue = info. */
 export type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'info';
 
 export const statusTone: Record<string, Tone> = {
@@ -36,7 +35,9 @@ export const statusLabel: Record<string, string> = {
   REVERIFICATION_REQUIRED: 'Re-verification required',
 };
 
-export const human = (s: string) => statusLabel[s] ?? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
+export function human(rawStatus: string): string {
+  return statusLabel[rawStatus] ?? `${rawStatus.charAt(0)}${rawStatus.slice(1).toLowerCase().replace(/_/g, ' ')}`;
+}
 
 export const kindLabel: Record<string, string> = {
   PAY_IN: 'Salary received',

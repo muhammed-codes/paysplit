@@ -1,44 +1,63 @@
 'use client';
+
 import { useState } from 'react';
 import type { z } from 'zod';
 import { ApiError, errorMessage } from './api';
 
 /**
- * Validates with the shared zod schema before sending (same rules as the server), then maps server field
- * errors back onto the form. Errors show as a banner and under each field.
+ * Client-side form controller backed by a shared Zod schema.
+ * Maps both client validation issues and server `ApiError.fields` onto fields.
  */
-export function useForm<S extends z.ZodType>(schema: S) {
+export function useForm<Schema extends z.ZodType>(schema: Schema) {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit<R>(values: unknown, send: (data: z.output<S>) => Promise<R>): Promise<R | undefined> {
-    if (busy) return undefined; // duplicate submit guard
+  async function submit<Result>(
+    rawValues: unknown,
+    onValidSubmit: (validated: z.output<Schema>) => Promise<Result>,
+  ): Promise<Result | undefined> {
+    if (busy) {
+      return undefined;
+    }
+
     setError(null);
-    const parsed = schema.safeParse(values);
-    if (!parsed.success) {
-      const errs: Record<string, string> = {};
-      for (const issue of parsed.error.issues) {
-        const k = String(issue.path[0] ?? '_');
-        errs[k] ??= issue.message;
+    const validation = schema.safeParse(rawValues);
+    if (!validation.success) {
+      const nextFieldErrors: Record<string, string> = {};
+      for (const issue of validation.error.issues) {
+        const key = String(issue.path[0] ?? '_');
+        nextFieldErrors[key] ??= issue.message;
       }
-      setFieldErrors(errs);
+      setFieldErrors(nextFieldErrors);
       setError('Please fix the highlighted fields.');
       return undefined;
     }
+
     setFieldErrors({});
     setBusy(true);
     try {
-      return await send(parsed.data);
-    } catch (e) {
-      if (e instanceof ApiError && e.fields) setFieldErrors(e.fields);
-      setError(errorMessage(e));
+      return await onValidSubmit(validation.data);
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.fields) {
+        setFieldErrors(caught.fields);
+      }
+      setError(errorMessage(caught));
       return undefined;
     } finally {
       setBusy(false);
     }
   }
 
-  const clearField = (k: string) => fieldErrors[k] && setFieldErrors(({ [k]: _drop, ...rest }) => rest);
+  function clearField(fieldName: string): void {
+    if (!fieldErrors[fieldName]) {
+      return;
+    }
+    setFieldErrors((previous) => {
+      const { [fieldName]: _removed, ...remaining } = previous;
+      return remaining;
+    });
+  }
+
   return { submit, fieldErrors, error, busy, setError, clearField };
 }
