@@ -4,34 +4,70 @@ import { User } from '../entities';
 
 export type AdminAction = 'create' | 'update' | 'refuse';
 
+const ARGON2_ADMIN_OPTIONS = {
+  memoryCost: 19_456,
+  timeCost: 2,
+  parallelism: 1,
+} as const;
+
 /**
- * What to do with ADMIN_EMAIL at start-up. An existing admin is updated (the env password wins, so
- * rotating it in the host is enough); a missing one is created. An existing customer account with the
- * same email is never promoted silently: that would hand admin rights to whoever owns that account.
+ * Determines the startup action for `ADMIN_EMAIL`.
+ * Existing customer accounts are never silently promoted unless `allowPromote` is set.
  */
-export function adminAction(existing: Pick<User, 'role'> | null, allowPromote: boolean): AdminAction {
-  if (!existing) return 'create';
-  if (existing.role === 'ADMIN' || allowPromote) return 'update';
+export function adminAction(existingUser: Pick<User, 'role'> | null, allowPromote: boolean): AdminAction {
+  if (!existingUser) {
+    return 'create';
+  }
+  if (existingUser.role === 'ADMIN' || allowPromote) {
+    return 'update';
+  }
   return 'refuse';
 }
 
-/** Creates or updates the admin account from ADMIN_EMAIL / ADMIN_PASSWORD. Admins cannot self-register. */
-export async function ensureAdmin(ds: DataSource, email: string, password: string, allowPromote = false): Promise<AdminAction> {
-  const repo = ds.getRepository(User);
-  const normalised = email.trim().toLowerCase();
-  const existing = await repo.findOneBy({ email: normalised });
-  const action = adminAction(existing, allowPromote);
-  if (action === 'refuse') return action;
-  const passwordHash = await hash(password, { memoryCost: 19_456, timeCost: 2, parallelism: 1 });
-  if (existing) {
-    await repo.update(
-      { id: existing.id },
-      { passwordHash, role: 'ADMIN', emailVerifiedAt: existing.emailVerifiedAt ?? new Date(), failedLogins: 0, lockedUntil: null, disabledAt: null },
+/** Creates or refreshes the configured admin user on startup or migration. */
+export async function ensureAdmin(
+  dataSource: DataSource,
+  rawEmail: string,
+  plainPassword: string,
+  allowPromote = false,
+): Promise<AdminAction> {
+  const userRepo = dataSource.getRepository(User);
+  const normalizedEmail = rawEmail.trim().toLowerCase();
+  const existingUser = await userRepo.findOneBy({ email: normalizedEmail });
+  const decision = adminAction(existingUser, allowPromote);
+
+  if (decision === 'refuse') {
+    return decision;
+  }
+
+  const passwordHash = await hash(plainPassword, ARGON2_ADMIN_OPTIONS);
+  if (existingUser) {
+    await userRepo.update(
+      { id: existingUser.id },
+      {
+        passwordHash,
+        role: 'ADMIN',
+        emailVerifiedAt: existingUser.emailVerifiedAt ?? new Date(),
+        failedLogins: 0,
+        lockedUntil: null,
+        disabledAt: null,
+      },
     );
   } else {
-    await repo.insert({ email: normalised, passwordHash, role: 'ADMIN', firstName: 'PaySplit', lastName: 'Admin', emailVerifiedAt: new Date(), kycStatus: 'NOT_STARTED' });
+    await userRepo.insert({
+      email: normalizedEmail,
+      passwordHash,
+      role: 'ADMIN',
+      firstName: 'PaySplit',
+      lastName: 'Admin',
+      emailVerifiedAt: new Date(),
+      kycStatus: 'NOT_STARTED',
+    });
   }
-  return action;
+
+  return decision;
 }
 
-export const maskEmail = (email: string) => email.replace(/(^.).*(@.*$)/, '$1***$2');
+export function maskEmail(email: string): string {
+  return email.replace(/(^.).*(@.*$)/, '$1***$2');
+}
