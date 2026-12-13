@@ -18,10 +18,10 @@ const DAY_IN_MS = 86_400_000;
 export const KYC_ATTEMPTS_PER_DAY = 5;
 
 const KYC_NOTIFICATION_COPY: Record<string, [string, string]> = {
-  APPROVED: ['Your identity is verified', 'You can now activate split rules. We are creating your salary account.'],
-  REJECTED: ['We could not verify your identity', 'Your verification was declined.'],
-  PENDING_REVIEW: ['Your verification is being reviewed', 'We will email you when it is done.'],
-  ACTION_REQUIRED: ['Action needed on your verification', 'Please check your details and try again.'],
+  APPROVED: ['Identity verification complete', 'Your account is now verified. Split rules are unlocked and your salary account is being provisioned.'],
+  REJECTED: ['Identity verification declined', 'We were unable to approve your verification details.'],
+  PENDING_REVIEW: ['Verification under review', 'Our team is reviewing your submission and will notify you by email shortly.'],
+  ACTION_REQUIRED: ['Verification update needed', 'Please review your submitted details and try again.'],
 };
 
 function normalizeAlpha(value: string): string {

@@ -121,7 +121,7 @@ export class AuthService {
     if (recentOtp) {
       throw new AppError(
         'CODE_RECENTLY_SENT',
-        'We just sent a code. Please wait a minute before asking for another.',
+        'A verification code was just sent. Please wait 60 seconds before requesting another.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
@@ -141,15 +141,15 @@ export class AuthService {
     const isVerification = purpose === 'VERIFY';
     await this.notifications.sendDirect(
       account.email,
-      isVerification ? 'Verify your PaySplit email' : 'Reset your PaySplit password',
+      isVerification ? 'Your PaySplit verification code' : 'PaySplit password reset code',
       {
-        title: isVerification ? 'Confirm your email' : 'Reset your password',
+        title: isVerification ? 'Verify your email address' : 'Set a new password',
         paragraphs: [
-          `Hi ${account.firstName},`,
+          `Hello ${account.firstName},`,
           isVerification
-            ? 'Enter this code in PaySplit to confirm your email address.'
-            : 'Enter this code in PaySplit to choose a new password.',
-          `It expires in ${OTP_EXPIRY_MINUTES} minutes. If you did not ask for it, you can ignore this email.`,
+            ? 'Use the 6-digit code below to finish verifying your PaySplit email.'
+            : 'Use the 6-digit code below to reset your PaySplit account password.',
+          `This code remains valid for ${OTP_EXPIRY_MINUTES} minutes. If you didn't request it, you can safely ignore this message.`,
         ],
         code: rawCode,
       },
@@ -209,8 +209,8 @@ export class AuthService {
       await this.notifications.notify(manager, afterCommit, {
         userId: account.id,
         kind: 'WELCOME',
-        title: 'Welcome to PaySplit',
-        body: 'Your email is confirmed. Finish your profile and identity check to get your salary account.',
+        title: 'Your PaySplit account is active',
+        body: 'Email verified. Complete your profile and identity check next to unlock your dedicated salary account.',
         link: '/kyc',
         dedupeKey: `welcome:${account.id}`,
       });
@@ -286,8 +286,8 @@ export class AuthService {
       await this.notifications.notify(manager, afterCommit, {
         userId: account.id,
         kind: 'NEW_LOGIN',
-        title: 'New sign-in to your account',
-        body: `We noticed a sign-in from ${meta.userAgent ? describeAgent(meta.userAgent) : 'a new device'}. If this was not you, reset your password now.`,
+        title: 'New device sign-in detected',
+        body: `Your account was accessed from ${meta.userAgent ? describeAgent(meta.userAgent) : 'an unrecognized device'}. If this wasn't you, change your password right away.`,
         link: '/settings',
       });
     });

@@ -53,14 +53,14 @@ export class RemindersService implements OnModuleInit {
 
       const body =
         activeRuleCount > 0
-          ? `Your salary is expected around ${formatDate(nextDate)}. ${activeRuleCount} active rule${activeRuleCount > 1 ? 's' : ''} will split it when it arrives.`
-          : `Your salary is expected around ${formatDate(nextDate)}. You have no active rules, so it will stay in your salary account.`;
+          ? `Payday is estimated for ${formatDate(nextDate)}. ${activeRuleCount} active rule${activeRuleCount > 1 ? 's' : ''} will run automatically once funds land.`
+          : `Payday is estimated for ${formatDate(nextDate)}. Add or activate a split rule if you want incoming funds routed automatically.`;
 
       await this.txService.run((manager, afterCommit) =>
         this.notifications.notify(manager, afterCommit, {
           userId: user.id,
           kind: 'UPCOMING_SPLIT',
-          title: 'Salary expected in 3 days',
+          title: 'Payday approaching in 3 days',
           body,
           link: '/rules',
           dedupeKey: `upcoming:${user.id}:${nextDate.toISOString().slice(0, 7)}`,

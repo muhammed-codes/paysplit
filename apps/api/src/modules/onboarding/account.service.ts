@@ -99,8 +99,8 @@ export class AccountService implements OnModuleInit {
           await this.notifications.notify(manager, afterCommit, {
             userId,
             kind: 'KYC_RESULT',
-            title: 'Your salary account is ready',
-            body: `Share ${provisioned.accountNumber} (${provisioned.bankName}) with your employer. Salary paid into it is split by your rules.`,
+            title: 'Dedicated salary account ready',
+            body: `Use account ${provisioned.accountNumber} (${provisioned.bankName}) for payroll deposits. Incoming funds will split automatically.`,
             link: '/dashboard',
             dedupeKey: `dva-ready:${userId}`,
           });
