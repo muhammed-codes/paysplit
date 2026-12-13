@@ -10,26 +10,27 @@ import type { ReactNode } from 'react';
  */
 export function Landing({ children }: { children?: ReactNode }) {
   return (
-    <div
-      className="relative isolate flex min-h-dvh flex-col overflow-hidden desk:h-dvh"
-      style={{
-        ['--u' as string]: 'min(calc(100vw / 1440), calc(100dvh / 903))',
-        backgroundImage: [
-          "url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 1440 903' xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none'><rect x='0' y='0' height='100%' width='100%' fill='url(%23grad)' opacity='0.3100000023841858'/><defs><radialGradient id='grad' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='10' gradientTransform='matrix(53.28 0 0 -99.33 187.2 1038.4)'><stop stop-color='rgba(51,167,245,1)' offset='0'/><stop stop-color='rgba(51,167,245,0)' offset='1'/></radialGradient></defs></svg>\")",
-          "url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 1440 903' xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none'><rect x='0' y='0' height='100%' width='100%' fill='url(%23grad)' opacity='0.23000000417232513'/><defs><radialGradient id='grad' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='10' gradientTransform='matrix(44.64 0 0 -95.718 964.8 1011.4)'><stop stop-color='rgba(51,167,245,1)' offset='0'/><stop stop-color='rgba(51,167,245,0.74902)' offset='0.45'/><stop stop-color='rgba(51,167,245,0)' offset='1'/></radialGradient></defs></svg>\")",
-          'linear-gradient(90deg, rgb(0, 0, 0) 0%, rgb(18, 18, 18) 100%)',
-        ].join(', '),
-      }}
-    >
+    <div className="relative isolate flex min-h-dvh flex-col bg-[#050b14] text-white">
+      <div
+        className="relative flex min-h-dvh flex-col overflow-hidden desk:h-dvh"
+        style={{
+          ['--u' as string]: 'min(calc(100vw / 1440), calc(100dvh / 903))',
+          backgroundImage: [
+            "url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 1440 903' xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none'><rect x='0' y='0' height='100%' width='100%' fill='url(%23grad)' opacity='0.3100000023841858'/><defs><radialGradient id='grad' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='10' gradientTransform='matrix(53.28 0 0 -99.33 187.2 1038.4)'><stop stop-color='rgba(51,167,245,1)' offset='0'/><stop stop-color='rgba(51,167,245,0)' offset='1'/></radialGradient></defs></svg>\")",
+            "url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 1440 903' xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none'><rect x='0' y='0' height='100%' width='100%' fill='url(%23grad)' opacity='0.23000000417232513'/><defs><radialGradient id='grad' gradientUnits='userSpaceOnUse' cx='0' cy='0' r='10' gradientTransform='matrix(44.64 0 0 -95.718 964.8 1011.4)'><stop stop-color='rgba(51,167,245,1)' offset='0'/><stop stop-color='rgba(51,167,245,0.74902)' offset='0.45'/><stop stop-color='rgba(51,167,245,0)' offset='1'/></radialGradient></defs></svg>\")",
+            'linear-gradient(90deg, rgb(0, 0, 0) 0%, rgb(18, 18, 18) 100%)',
+          ].join(', '),
+        }}
+      >
       <header className="sticky top-0 z-[2] flex w-full items-center justify-between gap-[12px] px-[16px] py-[12px] lg:px-[50px] lg:py-[21px]">
         <Link href="/" className="flex shrink-0 items-center gap-[9px] lg:w-[240px]">
           <Image src="/figma/logo-white.svg" alt="" width={30} height={30} />
           <span className="text-[16px] font-medium text-white">Paysplit</span>
         </Link>
         <nav className="hidden items-center gap-[32px] lg:flex text-[14px] font-medium leading-[24px] text-[#cbd5e1]">
-          <Link href="/auth/sign-up" className="transition-colors hover:text-white">How It Works</Link>
-          <Link href="/auth/sign-up" className="transition-colors hover:text-white">Security</Link>
-          <Link href="/auth/sign-in" className="transition-colors hover:text-white">Support</Link>
+          <a href="#how-it-works" className="transition-colors hover:text-white">How It Works</a>
+          <a href="#security" className="transition-colors hover:text-white">Security</a>
+          <a href="#support" className="transition-colors hover:text-white">Support</a>
         </nav>
         <div className="flex shrink-0 items-center gap-[8px] lg:w-[240px] lg:justify-end">
           <Link href="/auth/sign-in" className="flex h-[40px] items-center gap-[6px] rounded-[10px] px-[12px] text-[14px] font-medium text-[#e2e8f0] transition-colors hover:bg-white/10 hover:text-white">
@@ -97,6 +98,116 @@ export function Landing({ children }: { children?: ReactNode }) {
           </div>
         </div>
       </section>
+      </div>
+
+      {/* One-page sections: How It Works, Security, Support */}
+      <section id="how-it-works" className="border-t border-white/10 bg-[#080f1a] px-6 py-20 lg:px-[50px]">
+        <div className="mx-auto max-w-6xl">
+          <p className="text-xs font-semibold uppercase tracking-widest text-[#33a7f5]">How It Works</p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+            Three steps from payday to peace of mind.
+          </h2>
+          <div className="mt-10 grid gap-6 md:grid-cols-3">
+            {[
+              {
+                step: '01',
+                title: 'Get your salary account',
+                body: 'Complete quick BVN/NIN + liveness verification to receive a dedicated virtual bank account for your payroll.',
+              },
+              {
+                step: '02',
+                title: 'Set priority split rules',
+                body: 'Allocate fixed amounts or percentages to savings wallets and external bank beneficiaries in the exact order you choose.',
+              },
+              {
+                step: '03',
+                title: 'Automatic instant routing',
+                body: 'The moment salary lands, PaySplit executes your rules, posts double-entry ledger records, and leaves the rest in your account.',
+              },
+            ].map((item) => (
+              <div key={item.step} className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+                <span className="inline-flex rounded-full bg-[#33a7f5]/15 px-3 py-1 text-xs font-semibold text-[#7cc8fb]">
+                  Step {item.step}
+                </span>
+                <h3 className="mt-4 text-lg font-semibold text-white">{item.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#94a3b8]">{item.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="security" className="border-t border-white/10 bg-[#050b14] px-6 py-20 lg:px-[50px]">
+        <div className="mx-auto max-w-6xl">
+          <p className="text-xs font-semibold uppercase tracking-widest text-[#33a7f5]">Security</p>
+          <h2 className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+            Built for financial accuracy and zero duplicate payouts.
+          </h2>
+          <div className="mt-10 grid gap-6 md:grid-cols-2">
+            {[
+              {
+                title: 'Double-entry integer-kobo ledger',
+                body: 'Every movement posts balanced debits and credits in integer kobo. Balances are derived from ledger entries and locked during updates.',
+              },
+              {
+                title: 'Idempotent transfers & webhook verification',
+                body: 'HMAC-SHA512 webhook signatures, unique transfer references, and Idempotency-Key claiming ensure retries never double-pay.',
+              },
+              {
+                title: 'KYC-gated disbursements',
+                body: 'Identity verification (BVN/NIN + selfie liveness) is enforced before any automated split or external transfer can run.',
+              },
+              {
+                title: 'Encrypted PII & session isolation',
+                body: 'Sensitive IDs are encrypted with AES-256-GCM at rest, and browser sessions stay in httpOnly cookies with CSRF protection.',
+              },
+            ].map((card) => (
+              <div key={card.title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
+                <h3 className="text-base font-semibold text-white">{card.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#94a3b8]">{card.body}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section id="support" className="border-t border-white/10 bg-[#080f1a] px-6 py-20 lg:px-[50px]">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 rounded-3xl border border-white/10 bg-gradient-to-br from-[#0f2a44]/60 to-[#050b14] p-8 md:flex-row md:items-center md:p-12">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#33a7f5]">Support</p>
+            <h2 className="mt-2 text-2xl font-semibold text-white sm:text-3xl">Need help or ready to start?</h2>
+            <p className="mt-2 max-w-xl text-sm leading-relaxed text-[#94a3b8]">
+              Create your PaySplit account in under 3 minutes, or sign in to contact support directly from your Settings page.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/auth/sign-in"
+              className="flex h-[42px] items-center rounded-[10px] border border-white/20 px-5 text-sm font-medium text-white transition-colors hover:bg-white/10"
+            >
+              Sign in
+            </Link>
+            <Link
+              href="/auth/sign-up"
+              className="flex h-[42px] items-center rounded-[10px] bg-[#33a7f5] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#1e96e6]"
+            >
+              Create free account
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-white/10 bg-[#050b14] px-6 py-8 text-xs text-[#64748b] lg:px-[50px]">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
+          <span>© {new Date().getFullYear()} PaySplit. Automated salary splitting.</span>
+          <div className="flex gap-6">
+            <a href="#how-it-works" className="hover:text-white">How It Works</a>
+            <a href="#security" className="hover:text-white">Security</a>
+            <a href="#support" className="hover:text-white">Support</a>
+          </div>
+        </div>
+      </footer>
+
       {children}
     </div>
   );
