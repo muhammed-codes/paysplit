@@ -26,19 +26,19 @@ export function Landing({ children }: { children?: ReactNode }) {
           <Image src="/figma/logo-white.svg" alt="" width={30} height={30} />
           <span className="text-[16px] font-medium text-white">Paysplit</span>
         </Link>
-        <nav className="hidden items-center gap-[40px] lg:flex text-[16px] leading-[24px] text-[#faf9f6]">
-          <span>How It Works</span>
-          <span>Security</span>
-          <span>Support</span>
+        <nav className="hidden items-center gap-[32px] lg:flex text-[14px] font-medium leading-[24px] text-[#cbd5e1]">
+          <Link href="/auth/sign-up" className="transition-colors hover:text-white">How It Works</Link>
+          <Link href="/auth/sign-up" className="transition-colors hover:text-white">Security</Link>
+          <Link href="/auth/sign-in" className="transition-colors hover:text-white">Support</Link>
         </nav>
-        <div className="flex shrink-0 items-center gap-[4px] lg:w-[240px] lg:justify-between lg:gap-0">
-          <Link href="/auth/sign-in" className="flex h-[44px] items-center gap-[8px] rounded-[12px] px-[12px] text-[14px] text-white lg:h-[60px] lg:px-[16px]">
+        <div className="flex shrink-0 items-center gap-[8px] lg:w-[240px] lg:justify-end">
+          <Link href="/auth/sign-in" className="flex h-[40px] items-center gap-[6px] rounded-[10px] px-[12px] text-[14px] font-medium text-[#e2e8f0] transition-colors hover:bg-white/10 hover:text-white">
             Sign in
-            <Image src="/figma/arrow-right-white.svg" alt="" width={16} height={16} />
+            <Image src="/figma/arrow-right-white.svg" alt="" width={15} height={15} />
           </Link>
-          <Link href="/auth/sign-up" className="flex h-[44px] items-center gap-[8px] rounded-[12px] bg-[#33a7f5] px-[12px] text-[13.846px] leading-[1.3] text-white lg:h-[60px] lg:px-[16px]">
+          <Link href="/auth/sign-up" className="flex h-[40px] items-center gap-[6px] rounded-[10px] bg-[#33a7f5] px-[16px] text-[14px] font-semibold text-white shadow-sm transition-colors hover:bg-[#1e96e6]">
             Start Free
-            <Image src="/figma/arrow-right-white-2.svg" alt="" width={16} height={16} />
+            <Image src="/figma/arrow-right-white-2.svg" alt="" width={15} height={15} />
           </Link>
         </div>
       </header>
@@ -65,13 +65,20 @@ export function Landing({ children }: { children?: ReactNode }) {
             className="absolute rounded-full bg-[rgba(18,18,18,0.8)]"
             style={{ left: u(620), top: u(599), width: u(720), height: u(720), filter: `blur(${u(97.05)})` }}
           />
-          <div className="absolute flex flex-col items-start" style={{ left: u(56), top: u(272), gap: u(33) }}>
+          <div className="absolute flex flex-col items-start" style={{ left: u(56), top: u(236), gap: u(22) }}>
+            <span className="inline-flex items-center gap-2 rounded-full border border-[#33a7f5]/30 bg-[#33a7f5]/10 px-3.5 py-1 text-[12px] font-medium tracking-wide text-[#7cc8fb]">
+              <span className="size-1.5 rounded-full bg-[#33a7f5]" />
+              Automated Salary Splitting · Nigeria
+            </span>
             <h1
               className="font-[family-name:var(--font-arimo)] font-normal text-white"
-              style={{ maxWidth: u(493), fontSize: u(70), lineHeight: u(61) }}
+              style={{ maxWidth: u(510), fontSize: u(66), lineHeight: u(60) }}
             >
               Route every paycheck automatically with total clarity.
             </h1>
+            <p className="max-w-[440px] text-[15px] leading-[1.55] text-[#94a3b8]">
+              Dedicated salary account, priority split rules, and instant wallet &amp; bank payouts—all tracked in one ledger.
+            </p>
             <Badges />
           </div>
         </div>
@@ -111,7 +118,7 @@ function Badges() {
 
 function StoreBadge({ icon, iconSize, store, className }: { icon: string; iconSize: number; store: string; className: string }) {
   return (
-    <div className={`flex items-center justify-center gap-[6px] rounded-[20px] bg-[#121212] ${className}`}>
+    <div className={`flex items-center justify-center gap-[6px] rounded-[16px] border border-white/10 bg-[#121212] transition-colors hover:border-white/25 ${className}`}>
       <Image src={icon} alt="" width={iconSize} height={iconSize} />
       <div className="flex flex-col items-start font-[family-name:var(--font-poppins)]">
         <span className="w-full text-[11px] desk:w-[100px] leading-[1.3] text-[#b3b3b3]">Download on the</span>
