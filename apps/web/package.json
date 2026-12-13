@@ -8,7 +8,7 @@
     "start": "next start -p ${PORT:-3100}",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "echo 'web: covered by e2e smoke (apps/web/e2e)'"
+    "test": "node --test e2e/smoke.mjs"
   },
   "dependencies": {
     "@paysplit/contracts": "workspace:*",
