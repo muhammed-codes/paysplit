@@ -67,6 +67,14 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     return cachedEnv;
   }
 
+  if (source === process.env && !source.APP_ENV) {
+    try {
+      process.loadEnvFile?.();
+    } catch {
+      // No local .env file; production and CI provide environment variables directly.
+    }
+  }
+
   const nonEmptyEntries = Object.entries(source).filter(([, value]) => value !== '');
   const parsed = envSchema.safeParse(Object.fromEntries(nonEmptyEntries));
 
