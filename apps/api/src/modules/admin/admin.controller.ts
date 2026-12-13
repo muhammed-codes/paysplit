@@ -1,6 +1,14 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { adminKycDecisionSchema, adminProfileSchema, type AdminProfileInput, adminTestPayInSchema, listQuerySchema, metricsQuerySchema, SUPPORT_CATEGORIES } from '@paysplit/contracts';
+import {
+  adminKycDecisionSchema,
+  adminProfileSchema,
+  type AdminProfileInput,
+  adminTestPayInSchema,
+  listQuerySchema,
+  metricsQuerySchema,
+  SUPPORT_CATEGORIES,
+} from '@paysplit/contracts';
 import { z } from 'zod';
 import { ZodPipe } from '../../common/zod.pipe';
 import { ENV, Env } from '../../config/env';
@@ -11,68 +19,128 @@ import { AdminService } from './admin.service';
 import { MetricsService } from './metrics.service';
 import { ReconciliationService } from './reconciliation.service';
 
-const id = new ParseUUIDPipe({ version: '4' });
-const usersQuery = listQuerySchema.extend({ kycStatus: z.string().max(30).optional() });
-const statusQuery = listQuerySchema.extend({ status: z.string().max(30).optional() });
-const supportQuery = listQuerySchema.extend({ category: z.enum(SUPPORT_CATEGORIES).optional() });
+const uuidParamPipe = new ParseUUIDPipe({ version: '4' });
+const adminUsersQuerySchema = listQuerySchema.extend({ kycStatus: z.string().max(30).optional() });
+const adminStatusQuerySchema = listQuerySchema.extend({ status: z.string().max(30).optional() });
+const adminSupportQuerySchema = listQuerySchema.extend({ category: z.enum(SUPPORT_CATEGORIES).optional() });
 
 @ApiTags('admin')
 @Roles('ADMIN')
 @Controller('admin')
 export class AdminController {
   constructor(
-    private readonly svc: AdminService,
-    private readonly metrics: MetricsService,
-    private readonly reconciliation: ReconciliationService,
-    private readonly support: SupportService,
+    private readonly adminService: AdminService,
+    private readonly metricsService: MetricsService,
+    private readonly reconciliationService: ReconciliationService,
+    private readonly supportService: SupportService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
-  @Get('stats') stats(@CurrentUser() a: User) {
-    return this.svc.stats(a);
+  @Get('stats')
+  stats(@CurrentUser() adminUser: User) {
+    return this.adminService.stats(adminUser);
   }
-  /** FR-33: the signed-in admin's own name and phone. */
-  @Patch('me') updateMe(@CurrentUser() a: User, @Body(new ZodPipe(adminProfileSchema)) b: AdminProfileInput, @ClientIp() ip: string | null) {
-    return this.svc.updateOwnProfile(a, b, ip);
+
+  @Patch('me')
+  updateMe(
+    @CurrentUser() adminUser: User,
+    @Body(new ZodPipe(adminProfileSchema)) payload: AdminProfileInput,
+    @ClientIp() clientIp: string | null,
+  ) {
+    return this.adminService.updateOwnProfile(adminUser, payload, clientIp);
   }
-  /** PRD 4.2 success metrics for a reporting window. */
-  @Get('metrics') metricsReport(@Query(new ZodPipe(metricsQuerySchema)) q: z.infer<typeof metricsQuerySchema>) {
-    return this.metrics.report(q.window);
+
+  @Get('metrics')
+  metricsReport(@Query(new ZodPipe(metricsQuerySchema)) query: z.infer<typeof metricsQuerySchema>) {
+    return this.metricsService.report(query.window);
   }
-  /** Scope §5: held and stuck transfers, provider event errors and ledger checks. */
-  @Get('reconciliation') reconcile() {
-    return this.reconciliation.report();
+
+  @Get('reconciliation')
+  reconcile() {
+    return this.reconciliationService.report();
   }
-  @Get('support-requests') supportRequests(@Query(new ZodPipe(supportQuery)) q: z.infer<typeof supportQuery>) {
-    return this.support.list(q);
+
+  @Get('support-requests')
+  supportRequests(@Query(new ZodPipe(adminSupportQuerySchema)) query: z.infer<typeof adminSupportQuerySchema>) {
+    return this.supportService.list(query);
   }
-  @Get('users') users(@CurrentUser() a: User, @Query(new ZodPipe(usersQuery)) q: z.infer<typeof usersQuery>) {
-    return this.svc.users(a, q);
+
+  @Get('users')
+  users(
+    @CurrentUser() adminUser: User,
+    @Query(new ZodPipe(adminUsersQuerySchema)) query: z.infer<typeof adminUsersQuerySchema>,
+  ) {
+    return this.adminService.users(adminUser, query);
   }
-  @Get('users/:id') user(@CurrentUser() a: User, @Param('id', id) uid: string) {
-    return this.svc.user(a, uid);
+
+  @Get('users/:id')
+  user(@CurrentUser() adminUser: User, @Param('id', uuidParamPipe) targetUserId: string) {
+    return this.adminService.user(adminUser, targetUserId);
   }
-  @HttpCode(200) @Post('users/:id/kyc')
-  kyc(@CurrentUser() a: User, @Param('id', id) uid: string, @Body(new ZodPipe(adminKycDecisionSchema)) b: z.infer<typeof adminKycDecisionSchema>, @ClientIp() ip: string | null) {
-    return this.svc.decideKyc(a, uid, b.decision, b.reason, ip);
+
+  @HttpCode(200)
+  @Post('users/:id/kyc')
+  kyc(
+    @CurrentUser() adminUser: User,
+    @Param('id', uuidParamPipe) targetUserId: string,
+    @Body(new ZodPipe(adminKycDecisionSchema)) payload: z.infer<typeof adminKycDecisionSchema>,
+    @ClientIp() clientIp: string | null,
+  ) {
+    return this.adminService.decideKyc(adminUser, targetUserId, payload.decision, payload.reason, clientIp);
   }
-  @HttpCode(200) @Post('users/:id/disable') disable(@CurrentUser() a: User, @Param('id', id) uid: string, @ClientIp() ip: string | null) {
-    return this.svc.setDisabled(a, uid, true, ip);
+
+  @HttpCode(200)
+  @Post('users/:id/disable')
+  disable(
+    @CurrentUser() adminUser: User,
+    @Param('id', uuidParamPipe) targetUserId: string,
+    @ClientIp() clientIp: string | null,
+  ) {
+    return this.adminService.setDisabled(adminUser, targetUserId, true, clientIp);
   }
-  @HttpCode(200) @Post('users/:id/enable') enable(@CurrentUser() a: User, @Param('id', id) uid: string, @ClientIp() ip: string | null) {
-    return this.svc.setDisabled(a, uid, false, ip);
+
+  @HttpCode(200)
+  @Post('users/:id/enable')
+  enable(
+    @CurrentUser() adminUser: User,
+    @Param('id', uuidParamPipe) targetUserId: string,
+    @ClientIp() clientIp: string | null,
+  ) {
+    return this.adminService.setDisabled(adminUser, targetUserId, false, clientIp);
   }
-  @Get('salary-payments') payments(@CurrentUser() a: User, @Query(new ZodPipe(listQuerySchema)) q: z.infer<typeof listQuerySchema>) {
-    return this.svc.salaryPayments(a, q);
+
+  @Get('salary-payments')
+  payments(
+    @CurrentUser() adminUser: User,
+    @Query(new ZodPipe(listQuerySchema)) query: z.infer<typeof listQuerySchema>,
+  ) {
+    return this.adminService.salaryPayments(adminUser, query);
   }
-  @Get('runs') runs(@CurrentUser() a: User, @Query(new ZodPipe(statusQuery)) q: z.infer<typeof statusQuery>) {
-    return this.svc.runs(a, q);
+
+  @Get('runs')
+  runs(
+    @CurrentUser() adminUser: User,
+    @Query(new ZodPipe(adminStatusQuerySchema)) query: z.infer<typeof adminStatusQuerySchema>,
+  ) {
+    return this.adminService.runs(adminUser, query);
   }
-  @Get('transfers') transfers(@CurrentUser() a: User, @Query(new ZodPipe(statusQuery)) q: z.infer<typeof statusQuery>) {
-    return this.svc.transfers(a, q);
+
+  @Get('transfers')
+  transfers(
+    @CurrentUser() adminUser: User,
+    @Query(new ZodPipe(adminStatusQuerySchema)) query: z.infer<typeof adminStatusQuerySchema>,
+  ) {
+    return this.adminService.transfers(adminUser, query);
   }
-  @HttpCode(200) @Post('test-pay-in')
-  payIn(@CurrentUser() a: User, @Body(new ZodPipe(adminTestPayInSchema)) b: z.infer<typeof adminTestPayInSchema>, @ClientIp() ip: string | null) {
-    return this.svc.testPayIn(a, b, this.env.APP_ENV, ip, Boolean(this.env.PAYSTACK_SECRET_KEY?.startsWith('sk_live_')));
+
+  @HttpCode(200)
+  @Post('test-pay-in')
+  payIn(
+    @CurrentUser() adminUser: User,
+    @Body(new ZodPipe(adminTestPayInSchema)) payload: z.infer<typeof adminTestPayInSchema>,
+    @ClientIp() clientIp: string | null,
+  ) {
+    const isLivePaystack = Boolean(this.env.PAYSTACK_SECRET_KEY?.startsWith('sk_live_'));
+    return this.adminService.testPayIn(adminUser, payload, this.env.APP_ENV, clientIp, isLivePaystack);
   }
 }

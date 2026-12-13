@@ -1,60 +1,106 @@
 import { Injectable } from '@nestjs/common';
 import { TxService } from '../../core/tx.service';
 
-const LIST_LIMIT = 50;
+const MAX_RECONCILIATION_ROWS = 50;
+
+function coerceNumericFields<T extends Record<string, unknown>>(rows: T[], numericKeys: ReadonlyArray<string>): T[] {
+  const keySet = new Set(numericKeys);
+  return rows.map((row) =>
+    Object.fromEntries(Object.entries(row).map(([key, value]) => [key, keySet.has(key) ? Number(value) : value])) as T,
+  );
+}
 
 /**
- * Scope §5 reconciliation view: everything an operator must look at before the books can be called
- * clean. Read-only; fixes go through the normal flows (reconcile job, provider checks, admin decisions).
+ * Read-only reconciliation report surfacing held/stuck transfers, failed payouts,
+ * webhook ingestion errors, and double-entry ledger invariants.
  */
 @Injectable()
 export class ReconciliationService {
-  constructor(private readonly tx: TxService) {}
+  constructor(private readonly txService: TxService) {}
 
   async report() {
-    const m = this.tx.manager;
-    const transferCols = `t.id, t.reference, t.status, t.amount_kobo::bigint AS "amountKobo", t.attempts, t.failure_reason AS "failureReason",
-      t.created_at AS "createdAt", t.updated_at AS "updatedAt", t.user_id AS "userId", u.email AS "userEmail"`;
-    const [held, stuck, failed, eventErrors, unbalanced, mismatched] = await Promise.all([
-      // Held on purpose: the provider could not confirm the outcome, so money stays in clearing until a person checks.
-      m.query(`SELECT ${transferCols} FROM transfers t JOIN users u ON u.id = t.user_id WHERE t.status = 'UNCONFIRMED' ORDER BY t.created_at LIMIT ${LIST_LIMIT}`),
-      m.query(
-        `SELECT ${transferCols} FROM transfers t JOIN users u ON u.id = t.user_id
-         WHERE t.status IN ('PENDING','PROCESSING') AND t.created_at < now() - interval '1 hour' ORDER BY t.created_at LIMIT ${LIST_LIMIT}`,
+    const manager = this.txService.manager;
+    const transferColumns = [
+      'trf.id',
+      'trf.reference',
+      'trf.status',
+      'trf.amount_kobo::bigint AS "amountKobo"',
+      'trf.attempts',
+      'trf.failure_reason AS "failureReason"',
+      'trf.created_at AS "createdAt"',
+      'trf.updated_at AS "updatedAt"',
+      'trf.user_id AS "userId"',
+      'usr.email AS "userEmail"',
+    ].join(', ');
+
+    const [heldRows, stuckRows, failedRows, eventErrors, unbalancedRows, balanceMismatches] = await Promise.all([
+      manager.query(
+        `SELECT ${transferColumns}
+         FROM transfers trf JOIN users usr ON usr.id = trf.user_id
+         WHERE trf.status = 'UNCONFIRMED'
+         ORDER BY trf.created_at
+         LIMIT ${MAX_RECONCILIATION_ROWS}`,
       ),
-      m.query(
-        `SELECT ${transferCols} FROM transfers t JOIN users u ON u.id = t.user_id
-         WHERE t.status IN ('FAILED','REVERSED') AND t.updated_at >= now() - interval '7 days' ORDER BY t.updated_at DESC LIMIT ${LIST_LIMIT}`,
+      manager.query(
+        `SELECT ${transferColumns}
+         FROM transfers trf JOIN users usr ON usr.id = trf.user_id
+         WHERE trf.status IN ('PENDING', 'PROCESSING') AND trf.created_at < now() - interval '1 hour'
+         ORDER BY trf.created_at
+         LIMIT ${MAX_RECONCILIATION_ROWS}`,
       ),
-      m.query(
-        `SELECT id, provider, type, event_key AS "eventKey", error, created_at AS "createdAt" FROM provider_events
-         WHERE error IS NOT NULL ORDER BY created_at DESC LIMIT ${LIST_LIMIT}`,
+      manager.query(
+        `SELECT ${transferColumns}
+         FROM transfers trf JOIN users usr ON usr.id = trf.user_id
+         WHERE trf.status IN ('FAILED', 'REVERSED') AND trf.updated_at >= now() - interval '7 days'
+         ORDER BY trf.updated_at DESC
+         LIMIT ${MAX_RECONCILIATION_ROWS}`,
       ),
-      // Double entry: every transaction's postings must sum to zero.
-      m.query(
-        `SELECT l.id, l.reference, l.kind, sum(e.amount_kobo)::bigint AS "offByKobo", l.created_at AS "createdAt"
-         FROM ledger_transactions l JOIN ledger_entries e ON e.transaction_id = l.id
-         GROUP BY l.id HAVING sum(e.amount_kobo) <> 0 ORDER BY l.created_at DESC LIMIT ${LIST_LIMIT}`,
+      manager.query(
+        `SELECT id, provider, type, event_key AS "eventKey", error, created_at AS "createdAt"
+         FROM provider_events
+         WHERE error IS NOT NULL
+         ORDER BY created_at DESC
+         LIMIT ${MAX_RECONCILIATION_ROWS}`,
       ),
-      // The cached balance must equal the sum of the account's entries.
-      m.query(
-        `SELECT a.id, a.code, a.balance_kobo::bigint AS "cachedKobo", COALESCE(sum(e.amount_kobo), 0)::bigint AS "entriesKobo"
-         FROM ledger_accounts a LEFT JOIN ledger_entries e ON e.account_id = a.id
-         GROUP BY a.id HAVING a.balance_kobo <> COALESCE(sum(e.amount_kobo), 0) LIMIT ${LIST_LIMIT}`,
+      manager.query(
+        `SELECT ltx.id, ltx.reference, ltx.kind, sum(entry.amount_kobo)::bigint AS "offByKobo", ltx.created_at AS "createdAt"
+         FROM ledger_transactions ltx
+         JOIN ledger_entries entry ON entry.transaction_id = ltx.id
+         GROUP BY ltx.id
+         HAVING sum(entry.amount_kobo) <> 0
+         ORDER BY ltx.created_at DESC
+         LIMIT ${MAX_RECONCILIATION_ROWS}`,
+      ),
+      manager.query(
+        `SELECT acc.id, acc.code, acc.balance_kobo::bigint AS "cachedKobo", COALESCE(sum(entry.amount_kobo), 0)::bigint AS "entriesKobo"
+         FROM ledger_accounts acc
+         LEFT JOIN ledger_entries entry ON entry.account_id = acc.id
+         GROUP BY acc.id
+         HAVING acc.balance_kobo <> COALESCE(sum(entry.amount_kobo), 0)
+         LIMIT ${MAX_RECONCILIATION_ROWS}`,
       ),
     ]);
-    const num = <T extends Record<string, unknown>>(rows: T[], keys: string[]) =>
-      rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, keys.includes(k) ? Number(v) : v])));
+
     const sections = {
-      heldTransfers: num(held, ['amountKobo']),
-      stuckTransfers: num(stuck, ['amountKobo']),
-      failedTransfers: num(failed, ['amountKobo']),
+      heldTransfers: coerceNumericFields(heldRows, ['amountKobo']),
+      stuckTransfers: coerceNumericFields(stuckRows, ['amountKobo']),
+      failedTransfers: coerceNumericFields(failedRows, ['amountKobo']),
       eventErrors,
-      unbalancedTransactions: num(unbalanced, ['offByKobo']),
-      balanceMismatches: num(mismatched, ['cachedKobo', 'entriesKobo']),
+      unbalancedTransactions: coerceNumericFields(unbalancedRows, ['offByKobo']),
+      balanceMismatches: coerceNumericFields(balanceMismatches, ['cachedKobo', 'entriesKobo']),
     };
-    // Failed transfers are refunded automatically; they are listed for follow-up but do not block "clean".
-    const blocking = sections.heldTransfers.length + sections.stuckTransfers.length + sections.eventErrors.length + sections.unbalancedTransactions.length + sections.balanceMismatches.length;
-    return { checkedAt: new Date().toISOString(), clean: blocking === 0, ...sections };
+
+    const blockingIssueCount =
+      sections.heldTransfers.length +
+      sections.stuckTransfers.length +
+      sections.eventErrors.length +
+      sections.unbalancedTransactions.length +
+      sections.balanceMismatches.length;
+
+    return {
+      checkedAt: new Date().toISOString(),
+      clean: blockingIssueCount === 0,
+      ...sections,
+    };
   }
 }

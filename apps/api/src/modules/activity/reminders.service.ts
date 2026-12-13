@@ -6,64 +6,99 @@ import { NotificationsService } from '../../core/notifications.service';
 import { TxService } from '../../core/tx.service';
 import { SplitRule, User } from '../../entities';
 
-/** Scheduled notices. Dedupe keys make each one at-most-once even if the job runs twice. */
+const DAY_IN_MS = 86_400_000;
+const REMINDER_LEAD_DAYS = 3;
+
+interface MonthlySummaryRow {
+  user_id: string;
+  salary: string;
+  wallets: string;
+  transfers: string;
+}
+
 @Injectable()
 export class RemindersService implements OnModuleInit {
   constructor(
-    private readonly tx: TxService,
-    private readonly jobs: JobsService,
+    private readonly txService: TxService,
+    private readonly jobsService: JobsService,
     private readonly notifications: NotificationsService,
   ) {}
 
-  onModuleInit() {
-    this.jobs.register(JOB.upcomingSalaryReminders, () => this.upcoming());
-    this.jobs.register(JOB.monthlySummary, () => this.monthly());
+  onModuleInit(): void {
+    this.jobsService.register(JOB.upcomingSalaryReminders, () => this.upcoming());
+    this.jobsService.register(JOB.monthlySummary, () => this.monthly());
   }
 
-  async upcoming(now = new Date()) {
-    const users = await this.tx.manager.getRepository(User).find({ where: { expectedSalaryDay: Not(IsNull()), kycStatus: 'APPROVED' } });
-    for (const u of users) {
-      const next = nextSalaryDate(u.expectedSalaryDay!, now);
-      const days = Math.round((next.getTime() - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) / 86_400_000);
-      if (days !== 3) continue;
-      const rules = await this.tx.manager.getRepository(SplitRule).count({ where: { userId: u.id, status: 'ACTIVE', deletedAt: IsNull() } });
-      await this.tx.run((m, after) =>
-        this.notifications.notify(m, after, {
-          userId: u.id,
+  async upcoming(referenceDate = new Date()): Promise<void> {
+    const eligibleUsers = await this.txService.manager.getRepository(User).find({
+      where: { expectedSalaryDay: Not(IsNull()), kycStatus: 'APPROVED' },
+    });
+
+    const todayUtcMs = Date.UTC(
+      referenceDate.getUTCFullYear(),
+      referenceDate.getUTCMonth(),
+      referenceDate.getUTCDate(),
+    );
+
+    for (const user of eligibleUsers) {
+      const nextDate = nextSalaryDate(user.expectedSalaryDay!, referenceDate);
+      const daysUntilSalary = Math.round((nextDate.getTime() - todayUtcMs) / DAY_IN_MS);
+      if (daysUntilSalary !== REMINDER_LEAD_DAYS) {
+        continue;
+      }
+
+      const activeRuleCount = await this.txService.manager.getRepository(SplitRule).count({
+        where: { userId: user.id, status: 'ACTIVE', deletedAt: IsNull() },
+      });
+
+      const body =
+        activeRuleCount > 0
+          ? `Your salary is expected around ${formatDate(nextDate)}. ${activeRuleCount} active rule${activeRuleCount > 1 ? 's' : ''} will split it when it arrives.`
+          : `Your salary is expected around ${formatDate(nextDate)}. You have no active rules, so it will stay in your salary account.`;
+
+      await this.txService.run((manager, afterCommit) =>
+        this.notifications.notify(manager, afterCommit, {
+          userId: user.id,
           kind: 'UPCOMING_SPLIT',
           title: 'Salary expected in 3 days',
-          body: rules
-            ? `Your salary is expected around ${formatDate(next)}. ${rules} active rule${rules > 1 ? 's' : ''} will split it when it arrives.`
-            : `Your salary is expected around ${formatDate(next)}. You have no active rules, so it will stay in your salary account.`,
+          body,
           link: '/rules',
-          dedupeKey: `upcoming:${u.id}:${next.toISOString().slice(0, 7)}`,
+          dedupeKey: `upcoming:${user.id}:${nextDate.toISOString().slice(0, 7)}`,
         }),
       );
     }
   }
 
-  async monthly(now = new Date()) {
-    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-    const label = month.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-    const rows: Array<{ user_id: string; salary: string; wallets: string; transfers: string }> = await this.tx.manager.query(
-      `SELECT t.user_id,
-              COALESCE(SUM(amount_kobo) FILTER (WHERE kind='PAY_IN'),0) AS salary,
-              COALESCE(SUM(amount_kobo) FILTER (WHERE kind='SPLIT_TO_WALLET'),0) AS wallets,
-              COALESCE(SUM(amount_kobo) FILTER (WHERE kind='SPLIT_TO_BENEFICIARY' AND status='SUCCESS'),0) AS transfers
-         FROM ledger_transactions t JOIN users u ON u.id = t.user_id
-        WHERE t.created_at >= $1 AND t.created_at < ($1::timestamptz + interval '1 month')
-        GROUP BY t.user_id`,
-      [month.toISOString()],
+  async monthly(referenceDate = new Date()): Promise<void> {
+    const previousMonthStart = new Date(Date.UTC(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth() - 1, 1));
+    const monthLabel = previousMonthStart.toLocaleString('en-GB', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+
+    const summaryRows: MonthlySummaryRow[] = await this.txService.manager.query(
+      `SELECT ltx.user_id,
+              COALESCE(SUM(amount_kobo) FILTER (WHERE kind = 'PAY_IN'), 0) AS salary,
+              COALESCE(SUM(amount_kobo) FILTER (WHERE kind = 'SPLIT_TO_WALLET'), 0) AS wallets,
+              COALESCE(SUM(amount_kobo) FILTER (WHERE kind = 'SPLIT_TO_BENEFICIARY' AND status = 'SUCCESS'), 0) AS transfers
+       FROM ledger_transactions ltx
+       JOIN users usr ON usr.id = ltx.user_id
+       WHERE ltx.created_at >= $1 AND ltx.created_at < ($1::timestamptz + interval '1 month')
+       GROUP BY ltx.user_id`,
+      [previousMonthStart.toISOString()],
     );
-    for (const r of rows) {
-      await this.tx.run((m, after) =>
-        this.notifications.notify(m, after, {
-          userId: r.user_id,
+
+    const monthKey = previousMonthStart.toISOString().slice(0, 7);
+    for (const row of summaryRows) {
+      await this.txService.run((manager, afterCommit) =>
+        this.notifications.notify(manager, afterCommit, {
+          userId: row.user_id,
           kind: 'MONTHLY_SUMMARY',
-          title: `Your ${label} summary`,
-          body: `Salary in: ${formatNaira(Number(r.salary))}. Saved to wallets: ${formatNaira(Number(r.wallets))}. Sent to beneficiaries: ${formatNaira(Number(r.transfers))}.`,
+          title: `Your ${monthLabel} summary`,
+          body: `Salary in: ${formatNaira(Number(row.salary))}. Saved to wallets: ${formatNaira(Number(row.wallets))}. Sent to beneficiaries: ${formatNaira(Number(row.transfers))}.`,
           link: '/transactions',
-          dedupeKey: `monthly:${r.user_id}:${month.toISOString().slice(0, 7)}`,
+          dedupeKey: `monthly:${row.user_id}:${monthKey}`,
         }),
       );
     }
