@@ -5,6 +5,7 @@ PaySplit splits a salary the moment it lands. Each user gets a dedicated bank ac
 - **Web:** https://paysplit-olareign.vercel.app
 - **API:** https://paysplit-api-rhe8.onrender.com (OpenAPI docs at `/docs`, health at `/health`)
 - **Admin console:** `/admin/sign-in` on the web app
+- **Tool-choice writeup:** [TOOL_CHOICE.md](TOOL_CHOICE.md)
 
 Payments and KYC run against **Paystack test mode** and the **Dojah sandbox**. No real money moves.
 
