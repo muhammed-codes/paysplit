@@ -8,203 +8,375 @@ import { onceForKey } from '../../core/idempotency';
 import { accountCode, LedgerService } from '../../core/ledger.service';
 import { ProvidersService } from '../../core/providers.service';
 import { TxService } from '../../core/tx.service';
-import { Beneficiary, LedgerAccount, LedgerTransaction, SplitRule, Transfer, User, Wallet, WalletWithdrawal } from '../../entities';
+import {
+  Beneficiary,
+  LedgerAccount,
+  LedgerTransaction,
+  SplitRule,
+  Transfer,
+  User,
+  Wallet,
+  WalletWithdrawal,
+} from '../../entities';
 import { ProviderError } from '../../providers/ports';
 import { assertKycApproved } from '../onboarding/kyc-gate';
 
 @Injectable()
 export class DestinationsService {
   constructor(
-    private readonly tx: TxService,
-    private readonly ledger: LedgerService,
-    private readonly providers: ProvidersService,
-    private readonly audit: AuditService,
+    private readonly txService: TxService,
+    private readonly ledgerService: LedgerService,
+    private readonly providersService: ProvidersService,
+    private readonly auditService: AuditService,
   ) {}
 
-  // ---- wallets ----
   async listWallets(userId: string) {
-    const wallets = await this.tx.manager.getRepository(Wallet).find({ where: { userId, archivedAt: IsNull() }, order: { createdAt: 'ASC' } });
-    const balances = await this.walletBalances(userId, wallets.map((w) => w.id));
-    return wallets.map((w) => ({ ...w, balanceKobo: balances.get(w.id) ?? 0 }));
+    const wallets = await this.txService.manager.getRepository(Wallet).find({
+      where: { userId, archivedAt: IsNull() },
+      order: { createdAt: 'ASC' },
+    });
+    const balanceMap = await this.fetchWalletBalances(
+      userId,
+      wallets.map((wallet) => wallet.id),
+    );
+    return wallets.map((wallet) => ({ ...wallet, balanceKobo: balanceMap.get(wallet.id) ?? 0 }));
   }
 
-  private async walletBalances(userId: string, ids: string[]) {
-    if (!ids.length) return new Map<string, number>();
-    const rows = await this.tx.manager.getRepository(LedgerAccount).find({ where: { userId, walletId: In(ids) } });
-    return new Map(rows.map((r) => [r.walletId!, r.balanceKobo]));
+  private async fetchWalletBalances(userId: string, walletIds: string[]): Promise<Map<string, number>> {
+    if (walletIds.length === 0) {
+      return new Map();
+    }
+    const ledgerAccounts = await this.txService.manager
+      .getRepository(LedgerAccount)
+      .find({ where: { userId, walletId: In(walletIds) } });
+    return new Map(ledgerAccounts.map((account) => [account.walletId!, account.balanceKobo]));
   }
 
-  async getWallet(userId: string, id: string) {
-    const w = await this.tx.manager.getRepository(Wallet).findOne({ where: { id, userId, archivedAt: IsNull() } });
-    if (!w) throw notFound('Wallet');
-    const balances = await this.walletBalances(userId, [id]);
-    const [rules, totals] = await Promise.all([
-      this.tx.manager.getRepository(SplitRule).find({ where: { userId, destinationId: id, deletedAt: IsNull() } }),
-      // Derived from successful ledger entries, never stored.
-      this.tx.manager
+  async getWallet(userId: string, walletId: string) {
+    const wallet = await this.txService.manager
+      .getRepository(Wallet)
+      .findOne({ where: { id: walletId, userId, archivedAt: IsNull() } });
+    if (!wallet) {
+      throw notFound('Wallet');
+    }
+
+    const [balanceMap, linkedRules, aggregatedTotals] = await Promise.all([
+      this.fetchWalletBalances(userId, [walletId]),
+      this.txService.manager
+        .getRepository(SplitRule)
+        .find({ where: { userId, destinationId: walletId, deletedAt: IsNull() } }),
+      this.txService.manager
         .getRepository(LedgerTransaction)
-        .createQueryBuilder('t')
-        .select("COALESCE(SUM(CASE WHEN t.kind = 'SPLIT_TO_WALLET' THEN t.amount_kobo END),0)", 'allocated')
-        .addSelect("COALESCE(SUM(CASE WHEN t.kind = 'WALLET_TO_SALARY' THEN t.amount_kobo END),0)", 'moved')
-        .where("t.user_id = :userId AND t.wallet_id = :id AND t.status = 'SUCCESS'", { userId, id })
+        .createQueryBuilder('ltx')
+        .select("COALESCE(SUM(CASE WHEN ltx.kind = 'SPLIT_TO_WALLET' THEN ltx.amount_kobo END), 0)", 'allocated')
+        .addSelect("COALESCE(SUM(CASE WHEN ltx.kind = 'WALLET_TO_SALARY' THEN ltx.amount_kobo END), 0)", 'moved')
+        .where("ltx.user_id = :userId AND ltx.wallet_id = :walletId AND ltx.status = 'SUCCESS'", {
+          userId,
+          walletId,
+        })
         .getRawOne<{ allocated: string; moved: string }>(),
     ]);
-    return { ...w, balanceKobo: balances.get(id) ?? 0, rules, totalAllocatedKobo: Number(totals?.allocated ?? 0), totalMovedBackKobo: Number(totals?.moved ?? 0) };
+
+    return {
+      ...wallet,
+      balanceKobo: balanceMap.get(walletId) ?? 0,
+      rules: linkedRules,
+      totalAllocatedKobo: Number(aggregatedTotals?.allocated ?? 0),
+      totalMovedBackKobo: Number(aggregatedTotals?.moved ?? 0),
+    };
   }
 
   async createWallet(userId: string, input: WalletInput) {
-    const dup = await this.tx.manager
+    const nameInUse = await this.txService.manager
       .getRepository(Wallet)
-      .createQueryBuilder('w')
-      .where('w.user_id = :userId AND lower(w.name) = lower(:name) AND w.archived_at IS NULL', { userId, name: input.name })
+      .createQueryBuilder('wallet')
+      .where('wallet.user_id = :userId AND lower(wallet.name) = lower(:name) AND wallet.archived_at IS NULL', {
+        userId,
+        name: input.name,
+      })
       .getExists();
-    if (dup) throw new AppError('DUPLICATE_NAME', 'You already have a wallet with this name.', 409, { name: 'Name already used' });
-    return this.tx.run(async (m) => {
-      const w = await m.getRepository(Wallet).save(
-        m.getRepository(Wallet).create({ userId, name: input.name, category: input.category, targetKobo: input.targetKobo ?? null, description: input.description ?? null, color: input.color ?? null }),
+
+    if (nameInUse) {
+      throw new AppError('DUPLICATE_NAME', 'You already have a wallet with this name.', 409, {
+        name: 'Name already used',
+      });
+    }
+
+    return this.txService.run(async (manager) => {
+      const walletRepo = manager.getRepository(Wallet);
+      const created = await walletRepo.save(
+        walletRepo.create({
+          userId,
+          name: input.name,
+          category: input.category,
+          targetKobo: input.targetKobo ?? null,
+          description: input.description ?? null,
+          color: input.color ?? null,
+        }),
       );
-      await this.ledger.wallet(m, userId, w.id);
-      await this.audit.log({ actorId: userId, userId, action: 'wallet.created', entity: 'wallet', entityId: w.id }, m);
-      return { ...w, balanceKobo: 0 };
+      await this.ledgerService.wallet(manager, userId, created.id);
+      await this.auditService.log(
+        { actorId: userId, userId, action: 'wallet.created', entity: 'wallet', entityId: created.id },
+        manager,
+      );
+      return { ...created, balanceKobo: 0 };
     });
   }
 
-  async updateWallet(userId: string, id: string, input: WalletInput) {
-    await this.getWallet(userId, id);
-    await this.tx.manager.getRepository(Wallet).update({ id, userId }, { name: input.name, category: input.category, targetKobo: input.targetKobo ?? null, description: input.description ?? null, color: input.color ?? null });
-    return this.getWallet(userId, id);
+  async updateWallet(userId: string, walletId: string, input: WalletInput) {
+    await this.getWallet(userId, walletId);
+    await this.txService.manager.getRepository(Wallet).update(
+      { id: walletId, userId },
+      {
+        name: input.name,
+        category: input.category,
+        targetKobo: input.targetKobo ?? null,
+        description: input.description ?? null,
+        color: input.color ?? null,
+      },
+    );
+    return this.getWallet(userId, walletId);
   }
 
-  async deleteWallet(userId: string, id: string) {
-    await this.tx.run(async (m) => {
-      const w = await m.getRepository(Wallet).findOne({ where: { id, userId, archivedAt: IsNull() } });
-      if (!w) throw notFound('Wallet');
-      const acc = await this.ledger.wallet(m, userId, id); // locks the balance
-      if (acc.balanceKobo > 0) throw conflict('WALLET_HAS_BALANCE', 'Move the money out of this wallet before deleting it.');
-      const rules = await m.getRepository(SplitRule).count({ where: { userId, destinationId: id, deletedAt: IsNull(), status: In(['ACTIVE', 'PAUSED', 'DRAFT']) } });
-      if (rules) throw conflict('WALLET_HAS_RULES', 'Delete the split rules that pay into this wallet first.');
-      await m.getRepository(Wallet).update({ id }, { archivedAt: new Date() });
-      await this.audit.log({ actorId: userId, userId, action: 'wallet.deleted', entity: 'wallet', entityId: id }, m);
+  async deleteWallet(userId: string, walletId: string): Promise<void> {
+    await this.txService.run(async (manager) => {
+      const wallet = await manager
+        .getRepository(Wallet)
+        .findOne({ where: { id: walletId, userId, archivedAt: IsNull() } });
+      if (!wallet) {
+        throw notFound('Wallet');
+      }
+
+      const ledgerAccount = await this.ledgerService.wallet(manager, userId, walletId);
+      if (ledgerAccount.balanceKobo > 0) {
+        throw conflict('WALLET_HAS_BALANCE', 'Move the money out of this wallet before deleting it.');
+      }
+
+      const attachedRules = await manager.getRepository(SplitRule).count({
+        where: { userId, destinationId: walletId, deletedAt: IsNull(), status: In(['ACTIVE', 'PAUSED', 'DRAFT']) },
+      });
+      if (attachedRules > 0) {
+        throw conflict('WALLET_HAS_RULES', 'Delete the split rules that pay into this wallet first.');
+      }
+
+      await manager.getRepository(Wallet).update({ id: walletId }, { archivedAt: new Date() });
+      await this.auditService.log(
+        { actorId: userId, userId, action: 'wallet.deleted', entity: 'wallet', entityId: walletId },
+        manager,
+      );
     });
   }
 
-  /** FR-11: move money from a wallet back to the salary account. Ledger-only, instant. */
-  async withdrawToSalary(user: User, walletId: string, amountKobo: number, key: string) {
+  async withdrawToSalary(user: User, walletId: string, amountKobo: number, idempotencyKey: string) {
     assertKycApproved(user);
-    return onceForKey(this.tx.manager, user.id, key, `POST /wallets/${walletId}/withdraw ${amountKobo}`, () => this.withdrawOnce(user, walletId, amountKobo));
+    return onceForKey(
+      this.txService.manager,
+      user.id,
+      idempotencyKey,
+      `POST /wallets/${walletId}/withdraw ${amountKobo}`,
+      () => this.executeWalletWithdrawal(user, walletId, amountKobo),
+    );
   }
 
-  private withdrawOnce(user: User, walletId: string, amountKobo: number) {
-    return this.tx.run(async (m) => {
-      const w = await m.getRepository(Wallet).findOne({ where: { id: walletId, userId: user.id, archivedAt: IsNull() } });
-      if (!w) throw notFound('Wallet');
-      const salary = await this.ledger.salary(m, user.id);
-      const wallet = await this.ledger.lock(m, accountCode.wallet(user.id, walletId));
-      if (wallet.balanceKobo < amountKobo) throw new AppError('INSUFFICIENT_FUNDS', 'This wallet does not have that much.', 422, { amountKobo: 'More than the wallet balance' });
-      const ltx = await this.ledger.post(m, {
-        // A random id, not the clock: two withdrawals in the same millisecond must not share a reference.
+  private executeWalletWithdrawal(user: User, walletId: string, amountKobo: number) {
+    return this.txService.run(async (manager) => {
+      const wallet = await manager
+        .getRepository(Wallet)
+        .findOne({ where: { id: walletId, userId: user.id, archivedAt: IsNull() } });
+      if (!wallet) {
+        throw notFound('Wallet');
+      }
+
+      const salaryAccount = await this.ledgerService.salary(manager, user.id);
+      const walletAccount = await this.ledgerService.lock(manager, accountCode.wallet(user.id, walletId));
+      if (walletAccount.balanceKobo < amountKobo) {
+        throw new AppError('INSUFFICIENT_FUNDS', 'This wallet does not have that much.', 422, {
+          amountKobo: 'More than the wallet balance',
+        });
+      }
+
+      const ledgerTx = await this.ledgerService.post(manager, {
         reference: `WDR-${walletId.slice(0, 8)}-${randomUUID()}`,
         userId: user.id,
         kind: 'WALLET_TO_SALARY',
         amountKobo,
         status: 'SUCCESS',
-        counterpartyName: w.name,
-        category: w.category,
+        counterpartyName: wallet.name,
+        category: wallet.category,
         walletId,
         postings: [
-          { account: wallet, amountKobo: -amountKobo },
-          { account: salary, amountKobo },
+          { account: walletAccount, amountKobo: -amountKobo },
+          { account: salaryAccount, amountKobo },
         ],
       });
-      await m.getRepository(WalletWithdrawal).insert({ userId: user.id, walletId, amountKobo, ledgerTransactionId: ltx.id });
-      await this.audit.log({ actorId: user.id, userId: user.id, action: 'wallet.withdrawn', entity: 'wallet', entityId: walletId, meta: { amountKobo } }, m);
-      return { ok: true, transactionId: ltx.id };
+
+      await manager.getRepository(WalletWithdrawal).insert({
+        userId: user.id,
+        walletId,
+        amountKobo,
+        ledgerTransactionId: ledgerTx.id,
+      });
+      await this.auditService.log(
+        {
+          actorId: user.id,
+          userId: user.id,
+          action: 'wallet.withdrawn',
+          entity: 'wallet',
+          entityId: walletId,
+          meta: { amountKobo },
+        },
+        manager,
+      );
+
+      return { ok: true, transactionId: ledgerTx.id };
     });
   }
 
-  // ---- beneficiaries ----
   banks(user: User) {
-    return this.providers.paymentFor(user).listBanks().catch((e) => this.fail(e));
+    return this.providersService
+      .paymentFor(user)
+      .listBanks()
+      .catch((error) => this.mapProviderError(error));
   }
 
-  private fail(err: unknown): never {
-    if (err instanceof ProviderError) throw new AppError('PROVIDER_ERROR', err.userMessage, err.retryable ? 503 : 422);
-    throw err;
+  private mapProviderError(error: unknown): never {
+    if (error instanceof ProviderError) {
+      throw new AppError('PROVIDER_ERROR', error.userMessage, error.retryable ? 503 : 422);
+    }
+    throw error;
   }
 
   async resolve(user: User, bankCode: string, accountNumber: string) {
-    const provider = this.providers.paymentFor(user);
-    const [res, banks] = await Promise.all([provider.resolveAccount(bankCode, accountNumber).catch((e) => this.fail(e)), this.banks(user)]);
-    const bank = banks.find((b) => b.code === bankCode);
-    if (!bank) throw new AppError('UNKNOWN_BANK', 'Pick a bank from the list.', 422, { bankCode: 'Pick a bank from the list' });
-    return { accountName: res.accountName, bankName: bank.name };
+    const paymentAdapter = this.providersService.paymentFor(user);
+    const [accountInfo, bankList] = await Promise.all([
+      paymentAdapter.resolveAccount(bankCode, accountNumber).catch((error) => this.mapProviderError(error)),
+      this.banks(user),
+    ]);
+
+    const matchedBank = bankList.find((entry) => entry.code === bankCode);
+    if (!matchedBank) {
+      throw new AppError('UNKNOWN_BANK', 'Pick a bank from the list.', 422, { bankCode: 'Pick a bank from the list' });
+    }
+    return { accountName: accountInfo.accountName, bankName: matchedBank.name };
   }
 
-  async listBeneficiaries(userId: string) {
-    return this.tx.manager.getRepository(Beneficiary).find({ where: { userId, archivedAt: IsNull() }, order: { createdAt: 'ASC' } });
+  listBeneficiaries(userId: string) {
+    return this.txService.manager.getRepository(Beneficiary).find({
+      where: { userId, archivedAt: IsNull() },
+      order: { createdAt: 'ASC' },
+    });
   }
 
-  async getBeneficiary(userId: string, id: string) {
-    const b = await this.tx.manager.getRepository(Beneficiary).findOne({ where: { id, userId, archivedAt: IsNull() } });
-    if (!b) throw notFound('Beneficiary');
-    const [rules, totals] = await Promise.all([
-      this.tx.manager.getRepository(SplitRule).find({ where: { userId, destinationId: id, deletedAt: IsNull() } }),
-      this.tx.manager
+  async getBeneficiary(userId: string, beneficiaryId: string) {
+    const beneficiary = await this.txService.manager
+      .getRepository(Beneficiary)
+      .findOne({ where: { id: beneficiaryId, userId, archivedAt: IsNull() } });
+    if (!beneficiary) {
+      throw notFound('Beneficiary');
+    }
+
+    const [linkedRules, sentSummary] = await Promise.all([
+      this.txService.manager
+        .getRepository(SplitRule)
+        .find({ where: { userId, destinationId: beneficiaryId, deletedAt: IsNull() } }),
+      this.txService.manager
         .getRepository(Transfer)
-        .createQueryBuilder('t')
-        .select('COALESCE(SUM(t.amount_kobo),0)', 'sent')
-        .where("t.beneficiary_id = :id AND t.user_id = :userId AND t.status = 'SUCCESS'", { id, userId })
+        .createQueryBuilder('trf')
+        .select('COALESCE(SUM(trf.amount_kobo), 0)', 'sent')
+        .where("trf.beneficiary_id = :beneficiaryId AND trf.user_id = :userId AND trf.status = 'SUCCESS'", {
+          beneficiaryId,
+          userId,
+        })
         .getRawOne<{ sent: string }>(),
     ]);
-    return { ...b, rules, totalSentKobo: Number(totals?.sent ?? 0) };
+
+    return { ...beneficiary, rules: linkedRules, totalSentKobo: Number(sentSummary?.sent ?? 0) };
   }
 
   async createBeneficiary(user: User, input: BeneficiaryInput) {
-    const exists = await this.tx.manager.getRepository(Beneficiary).exists({
+    const alreadySaved = await this.txService.manager.getRepository(Beneficiary).exists({
       where: { userId: user.id, bankCode: input.bankCode, accountNumber: input.accountNumber, archivedAt: IsNull() },
     });
-    if (exists) throw new AppError('DUPLICATE_BENEFICIARY', 'This account is already saved as a beneficiary.', 409, { accountNumber: 'Already saved' });
-    // Name and bank come from the provider, never from the client.
-    const resolved = await this.resolve(user, input.bankCode, input.accountNumber);
-    const recipient = await this.providers
+    if (alreadySaved) {
+      throw new AppError('DUPLICATE_BENEFICIARY', 'This account is already saved as a beneficiary.', 409, {
+        accountNumber: 'Already saved',
+      });
+    }
+
+    const resolvedAccount = await this.resolve(user, input.bankCode, input.accountNumber);
+    const recipient = await this.providersService
       .paymentFor(user)
-      .createRecipient({ name: resolved.accountName, accountNumber: input.accountNumber, bankCode: input.bankCode })
-      .catch((e) => this.fail(e));
-    return this.tx.run(async (m) => {
-      const b = await m.getRepository(Beneficiary).save(
-        m.getRepository(Beneficiary).create({
+      .createRecipient({
+        name: resolvedAccount.accountName,
+        accountNumber: input.accountNumber,
+        bankCode: input.bankCode,
+      })
+      .catch((error) => this.mapProviderError(error));
+
+    return this.txService.run(async (manager) => {
+      const beneficiaryRepo = manager.getRepository(Beneficiary);
+      const created = await beneficiaryRepo.save(
+        beneficiaryRepo.create({
           userId: user.id,
           name: input.name,
           category: input.category,
           bankCode: input.bankCode,
-          bankName: resolved.bankName,
+          bankName: resolvedAccount.bankName,
           accountNumber: input.accountNumber,
-          accountName: resolved.accountName,
+          accountName: resolvedAccount.accountName,
           narration: input.narration ?? null,
           recipientCode: recipient.recipientCode,
         }),
       );
-      await this.audit.log({ actorId: user.id, userId: user.id, action: 'beneficiary.created', entity: 'beneficiary', entityId: b.id }, m);
-      return b;
+      await this.auditService.log(
+        { actorId: user.id, userId: user.id, action: 'beneficiary.created', entity: 'beneficiary', entityId: created.id },
+        manager,
+      );
+      return created;
     });
   }
 
-  async updateBeneficiary(userId: string, id: string, input: { name?: string; category?: Beneficiary['category']; narration?: string | null }) {
-    await this.getBeneficiary(userId, id);
-    await this.tx.manager.getRepository(Beneficiary).update({ id, userId }, input);
-    return this.getBeneficiary(userId, id);
+  async updateBeneficiary(
+    userId: string,
+    beneficiaryId: string,
+    input: { name?: string; category?: Beneficiary['category']; narration?: string | null },
+  ) {
+    await this.getBeneficiary(userId, beneficiaryId);
+    await this.txService.manager.getRepository(Beneficiary).update({ id: beneficiaryId, userId }, input);
+    return this.getBeneficiary(userId, beneficiaryId);
   }
 
-  async deleteBeneficiary(userId: string, id: string) {
-    await this.tx.run(async (m) => {
-      const b = await m.getRepository(Beneficiary).findOne({ where: { id, userId, archivedAt: IsNull() } });
-      if (!b) throw notFound('Beneficiary');
-      const pending = await m.getRepository(Transfer).count({ where: { beneficiaryId: id, status: In(['PENDING', 'PROCESSING', 'UNCONFIRMED']) } });
-      if (pending) throw conflict('BENEFICIARY_HAS_PENDING', 'A transfer to this beneficiary is still in progress. Try again when it finishes.');
-      const rules = await m.getRepository(SplitRule).count({ where: { userId, destinationId: id, deletedAt: IsNull() } });
-      if (rules) throw conflict('BENEFICIARY_HAS_RULES', 'Delete the split rules that pay this beneficiary first.');
-      await m.getRepository(Beneficiary).update({ id }, { archivedAt: new Date() });
-      await this.audit.log({ actorId: userId, userId, action: 'beneficiary.deleted', entity: 'beneficiary', entityId: id }, m);
+  async deleteBeneficiary(userId: string, beneficiaryId: string): Promise<void> {
+    await this.txService.run(async (manager) => {
+      const beneficiary = await manager
+        .getRepository(Beneficiary)
+        .findOne({ where: { id: beneficiaryId, userId, archivedAt: IsNull() } });
+      if (!beneficiary) {
+        throw notFound('Beneficiary');
+      }
+
+      const activeTransfers = await manager.getRepository(Transfer).count({
+        where: { beneficiaryId, status: In(['PENDING', 'PROCESSING', 'UNCONFIRMED']) },
+      });
+      if (activeTransfers > 0) {
+        throw conflict(
+          'BENEFICIARY_HAS_PENDING',
+          'A transfer to this beneficiary is still in progress. Try again when it finishes.',
+        );
+      }
+
+      const attachedRules = await manager.getRepository(SplitRule).count({
+        where: { userId, destinationId: beneficiaryId, deletedAt: IsNull() },
+      });
+      if (attachedRules > 0) {
+        throw conflict('BENEFICIARY_HAS_RULES', 'Delete the split rules that pay this beneficiary first.');
+      }
+
+      await manager.getRepository(Beneficiary).update({ id: beneficiaryId }, { archivedAt: new Date() });
+      await this.auditService.log(
+        { actorId: userId, userId, action: 'beneficiary.deleted', entity: 'beneficiary', entityId: beneficiaryId },
+        manager,
+      );
     });
   }
 }

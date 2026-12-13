@@ -1,7 +1,13 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { beneficiarySchema, beneficiaryUpdateSchema, resolveAccountSchema, walletSchema, walletWithdrawSchema } from '@paysplit/contracts';
+import {
+  beneficiarySchema,
+  beneficiaryUpdateSchema,
+  resolveAccountSchema,
+  walletSchema,
+  walletWithdrawSchema,
+} from '@paysplit/contracts';
 import { z } from 'zod';
 import { ZodPipe } from '../../common/zod.pipe';
 import { requireIdempotencyKey } from '../../core/idempotency';
@@ -9,59 +15,107 @@ import type { User } from '../../entities';
 import { CurrentUser } from '../auth/decorators';
 import { DestinationsService } from './destinations.service';
 
-const id = new ParseUUIDPipe({ version: '4' });
+const uuidParamPipe = new ParseUUIDPipe({ version: '4' });
 
 @ApiTags('destinations')
 @Controller()
 export class DestinationsController {
-  constructor(private readonly svc: DestinationsService) {}
+  constructor(private readonly destinationsService: DestinationsService) {}
 
-  @Get('wallets') wallets(@CurrentUser() u: User) {
-    return this.svc.listWallets(u.id);
+  @Get('wallets')
+  wallets(@CurrentUser() currentUser: User) {
+    return this.destinationsService.listWallets(currentUser.id);
   }
-  @Get('wallets/:id') wallet(@CurrentUser() u: User, @Param('id', id) wid: string) {
-    return this.svc.getWallet(u.id, wid);
+
+  @Get('wallets/:id')
+  wallet(@CurrentUser() currentUser: User, @Param('id', uuidParamPipe) walletId: string) {
+    return this.destinationsService.getWallet(currentUser.id, walletId);
   }
-  @Post('wallets') createWallet(@CurrentUser() u: User, @Body(new ZodPipe(walletSchema)) b: z.infer<typeof walletSchema>) {
-    return this.svc.createWallet(u.id, b);
-  }
-  @Patch('wallets/:id') updateWallet(@CurrentUser() u: User, @Param('id', id) wid: string, @Body(new ZodPipe(walletSchema)) b: z.infer<typeof walletSchema>) {
-    return this.svc.updateWallet(u.id, wid, b);
-  }
-  @HttpCode(204) @Delete('wallets/:id') async deleteWallet(@CurrentUser() u: User, @Param('id', id) wid: string) {
-    await this.svc.deleteWallet(u.id, wid);
-  }
-  @HttpCode(200) @Post('wallets/:id/withdraw')
-  withdraw(
-    @CurrentUser() u: User,
-    @Param('id', id) wid: string,
-    @Body(new ZodPipe(walletWithdrawSchema)) b: z.infer<typeof walletWithdrawSchema>,
-    @Headers('idempotency-key') key: string | undefined,
+
+  @Post('wallets')
+  createWallet(
+    @CurrentUser() currentUser: User,
+    @Body(new ZodPipe(walletSchema)) payload: z.infer<typeof walletSchema>,
   ) {
-    return this.svc.withdrawToSalary(u, wid, b.amountKobo, requireIdempotencyKey(key));
+    return this.destinationsService.createWallet(currentUser.id, payload);
   }
 
-  @Get('banks') banks(@CurrentUser() u: User) {
-    return this.svc.banks(u);
+  @Patch('wallets/:id')
+  updateWallet(
+    @CurrentUser() currentUser: User,
+    @Param('id', uuidParamPipe) walletId: string,
+    @Body(new ZodPipe(walletSchema)) payload: z.infer<typeof walletSchema>,
+  ) {
+    return this.destinationsService.updateWallet(currentUser.id, walletId, payload);
   }
-  @Throttle({ default: { limit: 20, ttl: 60_000 } }) @HttpCode(200) @Post('beneficiaries/resolve')
-  resolve(@CurrentUser() u: User, @Body(new ZodPipe(resolveAccountSchema)) b: z.infer<typeof resolveAccountSchema>) {
-    return this.svc.resolve(u, b.bankCode, b.accountNumber);
+
+  @HttpCode(204)
+  @Delete('wallets/:id')
+  async deleteWallet(@CurrentUser() currentUser: User, @Param('id', uuidParamPipe) walletId: string) {
+    await this.destinationsService.deleteWallet(currentUser.id, walletId);
   }
-  @Get('beneficiaries') beneficiaries(@CurrentUser() u: User) {
-    return this.svc.listBeneficiaries(u.id);
+
+  @HttpCode(200)
+  @Post('wallets/:id/withdraw')
+  withdraw(
+    @CurrentUser() currentUser: User,
+    @Param('id', uuidParamPipe) walletId: string,
+    @Body(new ZodPipe(walletWithdrawSchema)) payload: z.infer<typeof walletWithdrawSchema>,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+  ) {
+    return this.destinationsService.withdrawToSalary(
+      currentUser,
+      walletId,
+      payload.amountKobo,
+      requireIdempotencyKey(idempotencyKey),
+    );
   }
-  @Get('beneficiaries/:id') beneficiary(@CurrentUser() u: User, @Param('id', id) bid: string) {
-    return this.svc.getBeneficiary(u.id, bid);
+
+  @Get('banks')
+  banks(@CurrentUser() currentUser: User) {
+    return this.destinationsService.banks(currentUser);
   }
-  @Post('beneficiaries') createBeneficiary(@CurrentUser() u: User, @Body(new ZodPipe(beneficiarySchema)) b: z.infer<typeof beneficiarySchema>) {
-    return this.svc.createBeneficiary(u, b);
+
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @HttpCode(200)
+  @Post('beneficiaries/resolve')
+  resolve(
+    @CurrentUser() currentUser: User,
+    @Body(new ZodPipe(resolveAccountSchema)) payload: z.infer<typeof resolveAccountSchema>,
+  ) {
+    return this.destinationsService.resolve(currentUser, payload.bankCode, payload.accountNumber);
   }
+
+  @Get('beneficiaries')
+  beneficiaries(@CurrentUser() currentUser: User) {
+    return this.destinationsService.listBeneficiaries(currentUser.id);
+  }
+
+  @Get('beneficiaries/:id')
+  beneficiary(@CurrentUser() currentUser: User, @Param('id', uuidParamPipe) beneficiaryId: string) {
+    return this.destinationsService.getBeneficiary(currentUser.id, beneficiaryId);
+  }
+
+  @Post('beneficiaries')
+  createBeneficiary(
+    @CurrentUser() currentUser: User,
+    @Body(new ZodPipe(beneficiarySchema)) payload: z.infer<typeof beneficiarySchema>,
+  ) {
+    return this.destinationsService.createBeneficiary(currentUser, payload);
+  }
+
   @Patch('beneficiaries/:id')
-  updateBeneficiary(@CurrentUser() u: User, @Param('id', id) bid: string, @Body(new ZodPipe(beneficiaryUpdateSchema)) b: z.infer<typeof beneficiaryUpdateSchema>) {
-    return this.svc.updateBeneficiary(u.id, bid, b);
+  updateBeneficiary(
+    @CurrentUser() currentUser: User,
+    @Param('id', uuidParamPipe) beneficiaryId: string,
+    @Body(new ZodPipe(beneficiaryUpdateSchema)) payload: z.infer<typeof beneficiaryUpdateSchema>,
+  ) {
+    return this.destinationsService.updateBeneficiary(currentUser.id, beneficiaryId, payload);
   }
-  @HttpCode(204) @Delete('beneficiaries/:id') async deleteBeneficiary(@CurrentUser() u: User, @Param('id', id) bid: string) {
-    await this.svc.deleteBeneficiary(u.id, bid);
+
+  @HttpCode(204)
+  @Delete('beneficiaries/:id')
+  async deleteBeneficiary(@CurrentUser() currentUser: User, @Param('id', uuidParamPipe) beneficiaryId: string) {
+    await this.destinationsService.deleteBeneficiary(currentUser.id, beneficiaryId);
   }
 }
