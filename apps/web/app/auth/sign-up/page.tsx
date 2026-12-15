@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { AuthField } from '@/components/auth/field';
 import { AuthModal, PrimaryButton, SwitchLine } from '@/components/auth/modal';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useForm } from '@/lib/use-form';
 
 /** Figma "Modal" 6016:25789 — Create an account. The password is set after the email code (set-password). */
@@ -21,8 +21,22 @@ export default function Page() {
       error={f.error}
       onSubmit={async (e) => {
         e.preventDefault();
-        const ok = await f.submit(v, (d) => api<{ email: string }>('/auth/register', { method: 'POST', body: d }));
-        if (ok) router.push(`/auth/verify?email=${encodeURIComponent(ok.email)}`);
+        let codeAlreadySent = false;
+        const ok = await f.submit(v, async (d) => {
+          try {
+            return await api<{ email: string }>('/auth/register', { method: 'POST', body: d });
+          } catch (err) {
+            if (err instanceof ApiError && err.code === 'CODE_RECENTLY_SENT') {
+              codeAlreadySent = true;
+            }
+            throw err;
+          }
+        });
+        if (ok) {
+          router.push(`/auth/verify?email=${encodeURIComponent(ok.email)}`);
+        } else if (codeAlreadySent) {
+          router.push(`/auth/verify?email=${encodeURIComponent(v.email.trim().toLowerCase())}`);
+        }
       }}
       actions={
         <>
