@@ -1,14 +1,20 @@
 import type { Metadata, Viewport } from 'next';
-import { Arimo, DM_Sans, Inter, Poppins } from 'next/font/google';
+import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
 import { FeedbackProvider } from '@/components/feedback';
 import './globals.css';
 
-// Typefaces used on the Figma boards: Inter (UI), Arimo (hero), Poppins (store badges), DM Sans (code fields).
-const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
-const arimo = Arimo({ subsets: ['latin'], weight: '400', variable: '--font-arimo', display: 'swap' });
-const poppins = Poppins({ subsets: ['latin'], weight: ['400', '500'], variable: '--font-poppins', display: 'swap' });
-const dmSans = DM_Sans({ subsets: ['latin'], weight: ['400', '500'], variable: '--font-dm-sans', display: 'swap' });
+const inter = localFont({ src: './fonts/inter.woff2', variable: '--font-inter', display: 'swap' });
+const arimo = localFont({ src: './fonts/arimo-400.woff2', weight: '400', variable: '--font-arimo', display: 'swap' });
+const poppins = localFont({
+  src: [
+    { path: './fonts/poppins-400.woff2', weight: '400' },
+    { path: './fonts/poppins-500.woff2', weight: '500' },
+  ],
+  variable: '--font-poppins',
+  display: 'swap',
+});
+const dmSans = localFont({ src: './fonts/dm-sans.woff2', variable: '--font-dm-sans', display: 'swap' });
 
 export const metadata: Metadata = {
   title: { default: 'PaySplit', template: '%s · PaySplit' },
