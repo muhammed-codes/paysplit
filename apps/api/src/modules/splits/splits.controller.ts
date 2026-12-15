@@ -58,6 +58,15 @@ export class SplitsController {
     await this.rulesService.remove(currentUser, ruleId);
   }
 
+  @Get('rules/:id/executions')
+  executions(
+    @CurrentUser() currentUser: User,
+    @Param('id', uuidParamPipe) ruleId: string,
+    @Query(new ZodPipe(listQuerySchema)) query: z.infer<typeof listQuerySchema>,
+  ) {
+    return this.rulesService.executions(currentUser.id, ruleId, query.page, query.pageSize);
+  }
+
   @Get('splits/preview')
   preview(@CurrentUser() currentUser: User) {
     return this.splitService.preview(currentUser);

@@ -293,6 +293,23 @@ export class DestinationsService {
     return { ...beneficiary, rules: linkedRules, totalSentKobo: Number(sentSummary?.sent ?? 0) };
   }
 
+  async revealAccountNumber(userId: string, beneficiaryId: string) {
+    const beneficiary = await this.txService.manager
+      .getRepository(Beneficiary)
+      .findOne({ where: { id: beneficiaryId, userId, archivedAt: IsNull() } });
+    if (!beneficiary) {
+      throw notFound('Beneficiary');
+    }
+    await this.auditService.log({
+      actorId: userId,
+      userId,
+      action: 'beneficiary.account_revealed',
+      entity: 'beneficiary',
+      entityId: beneficiaryId,
+    });
+    return { accountNumber: beneficiary.accountNumber };
+  }
+
   async createBeneficiary(user: User, input: BeneficiaryInput) {
     const alreadySaved = await this.txService.manager.getRepository(Beneficiary).exists({
       where: { userId: user.id, bankCode: input.bankCode, accountNumber: input.accountNumber, archivedAt: IsNull() },

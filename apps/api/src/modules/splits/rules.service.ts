@@ -2,9 +2,10 @@ import { Injectable } from '@nestjs/common';
 import type { RuleInput } from '@paysplit/contracts';
 import { EntityManager, IsNull, Not } from 'typeorm';
 import { AppError, conflict, notFound } from '../../common/errors';
+import { paginate } from '../../common/pagination';
 import { AuditService } from '../../core/audit.service';
 import { TxService } from '../../core/tx.service';
-import { Beneficiary, SplitRule, User, Wallet } from '../../entities';
+import { Beneficiary, SplitRule, SplitRun, SplitRunItem, User, Wallet } from '../../entities';
 import { assertKycApproved } from '../onboarding/kyc-gate';
 import { orderRules } from './allocate';
 
@@ -239,5 +240,43 @@ export class RulesService {
         manager,
       );
     });
+  }
+
+  async executions(userId: string, ruleId: string, page: number, pageSize: number) {
+    const rule = await this.txService.manager
+      .getRepository(SplitRule)
+      .findOne({ where: { id: ruleId, userId, deletedAt: IsNull() } });
+    if (!rule) {
+      throw notFound('Rule');
+    }
+
+    const qb = this.txService.manager
+      .getRepository(SplitRunItem)
+      .createQueryBuilder('item')
+      .innerJoin(SplitRun, 'run', 'run.id = item.run_id')
+      .select([
+        'item.id AS id',
+        'item.run_id AS "runId"',
+        'item.amount_kobo::bigint AS "amountKobo"',
+        'item.status AS status',
+        'item.reason AS reason',
+        'item.created_at AS "createdAt"',
+        'run.trigger_type AS "triggerType"',
+      ])
+      .where('item.rule_id = :ruleId AND run.user_id = :userId', { ruleId, userId });
+
+    const total = await qb.getCount();
+    const rows = await qb
+      .orderBy('item.created_at', 'DESC')
+      .offset((page - 1) * pageSize)
+      .limit(pageSize)
+      .getRawMany();
+
+    return paginate(
+      rows.map((row) => ({ ...row, amountKobo: Number(row.amountKobo) })),
+      total,
+      page,
+      pageSize,
+    );
   }
 }

@@ -38,6 +38,7 @@ const envSchema = z
       .transform((flag) => flag === 'true'),
     MAX_TRANSFER_KOBO: z.coerce.number().int().default(500_000_000),
     DAILY_TRANSFER_LIMIT_KOBO: z.coerce.number().int().default(1_000_000_000),
+    DISABLE_RATE_LIMIT: stringBool,
   })
   .superRefine((config, ctx) => {
     if (config.PAYMENT_PROVIDER === 'paystack' && !config.PAYSTACK_SECRET_KEY) {
@@ -51,8 +52,8 @@ const envSchema = z
     }
     if (config.APP_ENV === 'production') {
       const usesNoop = config.PAYMENT_PROVIDER === 'noop' || config.KYC_PROVIDER === 'noop' || config.MAIL_PROVIDER === 'log';
-      if (usesNoop) {
-        ctx.addIssue({ code: 'custom', path: ['APP_ENV'], message: 'production refuses noop/log providers' });
+      if (usesNoop || config.DISABLE_RATE_LIMIT) {
+        ctx.addIssue({ code: 'custom', path: ['APP_ENV'], message: 'production refuses noop/log providers or disabled rate limits' });
       }
     }
   });
