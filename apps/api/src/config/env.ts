@@ -28,8 +28,12 @@ const envSchema = z
     DOJAH_APP_ID: z.string().optional(),
     DOJAH_SECRET_KEY: z.string().optional(),
     DOJAH_BASE_URL: z.string().url().default('https://sandbox.dojah.io'),
-    MAIL_PROVIDER: z.enum(['resend', 'log']).default('resend'),
+    MAIL_PROVIDER: z.enum(['resend', 'smtp', 'log']).default('resend'),
     RESEND_API_KEY: z.string().optional(),
+    SMTP_HOST: z.string().optional(),
+    SMTP_PORT: z.coerce.number().int().default(587),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
     MAIL_FROM: z.string().default('PaySplit <onboarding@resend.dev>'),
     SENTRY_DSN: z.string().optional(),
     RUN_JOBS: z
@@ -50,10 +54,25 @@ const envSchema = z
     if (config.MAIL_PROVIDER === 'resend' && !config.RESEND_API_KEY) {
       ctx.addIssue({ code: 'custom', path: ['RESEND_API_KEY'], message: 'required when MAIL_PROVIDER=resend' });
     }
-    if (config.APP_ENV === 'production') {
+    if (config.MAIL_PROVIDER === 'smtp' && !config.SMTP_HOST) {
+      ctx.addIssue({ code: 'custom', path: ['SMTP_HOST'], message: 'required when MAIL_PROVIDER=smtp' });
+    }
+    if ((config.APP_ENV === 'staging' || config.APP_ENV === 'production') && config.DISABLE_RATE_LIMIT) {
+      ctx.addIssue({ code: 'custom', path: ['DISABLE_RATE_LIMIT'], message: 'rate limiting cannot be disabled in staging or production' });
+    }
+    if (config.PAYSTACK_SECRET_KEY?.startsWith('sk_live_')) {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'live Paystack keys are not allowed' });
+    }
+    if ((config.APP_ENV === 'staging' || config.APP_ENV === 'production') && config.PAYMENT_PROVIDER === 'paystack' && !config.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')) {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'deployed environments require a Paystack test key (sk_test_)' });
+    }
+    if (new URL(config.DOJAH_BASE_URL).hostname !== 'sandbox.dojah.io') {
+      ctx.addIssue({ code: 'custom', path: ['DOJAH_BASE_URL'], message: 'only sandbox.dojah.io is allowed' });
+    }
+    if (config.APP_ENV === 'staging' || config.APP_ENV === 'production') {
       const usesNoop = config.PAYMENT_PROVIDER === 'noop' || config.KYC_PROVIDER === 'noop' || config.MAIL_PROVIDER === 'log';
-      if (usesNoop || config.DISABLE_RATE_LIMIT) {
-        ctx.addIssue({ code: 'custom', path: ['APP_ENV'], message: 'production refuses noop/log providers or disabled rate limits' });
+      if (usesNoop) {
+        ctx.addIssue({ code: 'custom', path: ['APP_ENV'], message: 'deployed environments refuse noop/log providers' });
       }
     }
   });

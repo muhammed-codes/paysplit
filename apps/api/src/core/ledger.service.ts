@@ -89,14 +89,21 @@ export class LedgerService {
   }
 
   private validatePostings(reference: string, postings: Posting[]): void {
-    const netSum = postings.reduce((acc, item) => acc + item.amountKobo, 0);
-    if (netSum !== 0) {
-      throw new Error(`Unbalanced ledger transaction ${reference}: ${netSum}`);
-    }
-
     const hasInvalidAmount = postings.some((item) => !Number.isSafeInteger(item.amountKobo) || item.amountKobo === 0);
     if (hasInvalidAmount) {
       throw new Error('Ledger postings must be non-zero integer kobo');
+    }
+
+    let netSum = 0;
+    for (const item of postings) {
+      netSum += item.amountKobo;
+      if (!Number.isSafeInteger(netSum)) {
+        throw new Error(`Ledger posting sum exceeds safe integer range for ${reference}`);
+      }
+    }
+
+    if (netSum !== 0) {
+      throw new Error(`Unbalanced ledger transaction ${reference}: ${netSum}`);
     }
 
     for (const item of postings) {
