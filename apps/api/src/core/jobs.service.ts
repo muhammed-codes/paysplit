@@ -5,8 +5,11 @@ import { ENV, Env } from '../config/env';
 
 type Handler = (data: any) => Promise<void>;
 
+const ENQUEUE_TIMEOUT_MS = 5_000;
+
 export const JOB = {
   processEvent: 'process-provider-event',
+  sweepEvents: 'sweep-provider-events',
   sendTransfer: 'send-transfer',
   sendEmail: 'send-email',
   createCollectionAccount: 'create-collection-account',
@@ -28,6 +31,7 @@ export class JobsService implements OnApplicationBootstrap, OnModuleDestroy {
   private queue?: Queue;
   private worker?: Worker;
   private connection?: IORedis;
+  private producerConnection?: IORedis;
   readonly inline: boolean;
 
   constructor(@Inject(ENV) private readonly env: Env) {
@@ -43,8 +47,19 @@ export class JobsService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.connection;
   }
 
+  private producer() {
+    this.producerConnection ??= new IORedis(this.env.REDIS_URL, {
+      maxRetriesPerRequest: 1,
+      connectTimeout: 3_000,
+      retryStrategy: (attempt) => Math.min(attempt * 200, 2_000),
+      family: 0,
+    });
+    this.producerConnection.on('error', () => undefined);
+    return this.producerConnection;
+  }
+
   private q() {
-    this.queue ??= new Queue('paysplit', { connection: this.conn() });
+    this.queue ??= new Queue('paysplit', { connection: this.producer() });
     return this.queue;
   }
 
@@ -55,7 +70,7 @@ export class JobsService implements OnApplicationBootstrap, OnModuleDestroy {
       await h(data);
       return;
     }
-    await this.q().add(name, data, {
+    const added = this.q().add(name, data, {
       // BullMQ reserves ':' in custom ids.
       jobId: opts.jobId?.replace(/:/g, '_'),
       delay: opts.delayMs,
@@ -64,6 +79,10 @@ export class JobsService implements OnApplicationBootstrap, OnModuleDestroy {
       removeOnComplete: 1000,
       removeOnFail: false,
     });
+    await Promise.race([
+      added,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Redis enqueue timed out')), ENQUEUE_TIMEOUT_MS)),
+    ]);
   }
 
   /** Runs a job handler directly (used by tests and by boot-time sweeps). */
@@ -101,7 +120,11 @@ export class JobsService implements OnApplicationBootstrap, OnModuleDestroy {
   async health(): Promise<boolean> {
     if (this.inline) return true;
     try {
-      return (await this.conn().ping()) === 'PONG';
+      const pong = await Promise.race([
+        this.producer().ping(),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('Redis ping timed out')), 2_000)),
+      ]);
+      return pong === 'PONG';
     } catch {
       return false;
     }
